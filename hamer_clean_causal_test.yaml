@@ -1,0 +1,73 @@
+description: Clean HaMeR video - causal decoder test
+
+target: 
+  service: Singularity 
+  name: msrresrchbasicvc
+  resource_group: gcr-singularity
+  workspace_name: azmlws2igshare 
+
+environment:
+  image: amlt-sing/acpt-torch2.7.1-py3.10-cuda12.6-ubuntu22.04
+  setup:
+    - export OPENSSL_FIPS=0
+    - export OPENSSL_CONF=/dev/null
+    - pip install setuptools
+    - pip install -v -e third-party/ViTPose
+    - pip install git+https://github.com/facebookresearch/detectron2.git --no-build-isolation
+    - pip install git+https://github.com/mattloper/chumpy.git --no-build-isolation
+    - pip install -e .[all]
+    - pip install pyrootutils
+    - pip install webdataset
+    - pip install hydra-core hydra-submitit-launcher hydra-colorlog rich
+    - pip install gdown scikit-image pyrender smplx==0.1.28 timm==1.0.22 einops xtcocotools pandas
+    - pip uninstall --yes opencv-python
+    - pip install opencv-python-headless
+    - pip install numpy==1.26.1
+    - sudo apt-get -y install freeglut3-dev
+    - sudo apt-get -y install libglfw3-dev libgles2-mesa-dev
+    - sudo apt-get -y install libegl1-mesa-dev libgl1-mesa-dev libosmesa6-dev
+    - pip install PyOpenGL PyOpenGL-accelerate
+    - export PYOPENGL_PLATFORM=egl
+
+storage: 
+  output: 
+    storage_account_name: igshare 
+    container_name: t-zeyihuang
+    mount_dir: /mnt/output
+  external:
+    storage_account_name: igshare
+    container_name: t-zeyihuang
+    mount_dir: /mnt/t-zeyihuang
+
+code:
+  local_dir: /datadisk/t-zeyihuang/hamer_clean
+
+jobs:
+- name: prod
+  sku: NDH100v5:80G4
+  process_count_per_node: 1
+  sla_tier: Standard
+  identity: managed
+  command:
+  - >-
+    PYOPENGL_PLATFORM=egl OPENSSL_FIPS=0 OPENSSL_CONF=/dev/null
+    TORCH_NCCL_BLOCKING_WAIT=0 NCCL_DEBUG=WARN
+    torchrun --nproc_per_node=4 --standalone
+    train_video.py
+    exp_name=hamer_clean_causal_test
+    data=video
+    experiment=hamer_vit_transformer_video
+    trainer=gpu trainer.devices=4
+    launcher=local
+    +MODEL.BACKBONE.GRADIENT_CHECKPOINT=true
+    trainer.precision=bf16-mixed
+    ++trainer.limit_val_batches=0
+    ++trainer.val_check_interval=1.0
+    ++LOSS_WEIGHTS.ADVERSARIAL=0.0
+    ++TRAIN.GRAD_CLIP_VAL=1.0
+    ++trainer.max_steps=5000
+    ++GENERAL.CHECKPOINT_STEPS=500
+    ++GENERAL.LOG_STEPS=100
+    ++GENERAL.VAL_STEPS=999999
+    +GENERAL.DDP_FIND_UNUSED=true
+    ++MODEL.MANO_HEAD.CAUSAL_ATTENTION=true

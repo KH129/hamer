@@ -5,6 +5,17 @@ from .discriminator import Discriminator
 from ..utils.download import cache_url
 from ..configs import CACHE_DIR_HAMER
 
+import torch
+import omegaconf
+# PL checkpoint contains omegaconf objects; allow loading
+torch.serialization.add_safe_globals([
+    omegaconf.dictconfig.DictConfig,
+    omegaconf.listconfig.ListConfig,
+    omegaconf.base.ContainerMetadata,
+    omegaconf.nodes.ValueNode,
+    omegaconf.basecontainer.BaseContainer,
+])
+
 
 def download_models(folder=CACHE_DIR_HAMER):
     """Download checkpoints and files for running inference.
@@ -48,5 +59,20 @@ def load_hamer(checkpoint_path=DEFAULT_CHECKPOINT):
         model_cfg.MODEL.BACKBONE.pop('PRETRAINED_WEIGHTS')
         model_cfg.freeze()
 
-    model = HAMER.load_from_checkpoint(checkpoint_path, strict=False, cfg=model_cfg)
+    # Fix unresolved yacs interpolation (e.g. ${MANO.DATA_DIR})
+    model_cfg.defrost()
+    data_dir = model_cfg.MANO.DATA_DIR
+    for key in ['MEAN_PARAMS', 'MODEL_PATH']:
+        val = getattr(model_cfg.MANO, key, '')
+        if '${MANO.DATA_DIR}' in str(val):
+            # Template has redundant prefix; just replace the whole ${...} with data_dir
+            import re
+            setattr(model_cfg.MANO, key, re.sub(r'.*\$\{MANO\.DATA_DIR\}/', data_dir, val))
+    model_cfg.freeze()
+
+    # Load checkpoint with weights_only=False for omegaconf compat (PyTorch 2.6+)
+    checkpoint = torch.load(checkpoint_path, map_location='cpu', weights_only=False)
+    model = HAMER(model_cfg)
+    state_dict = checkpoint.get('state_dict', checkpoint)
+    model.load_state_dict(state_dict, strict=False)
     return model, model_cfg

@@ -1,0 +1,20 @@
+# @package _global_
+# Multi-dataset WebDataset config: HO3D + InterHand30fps + Re:InterHand
+# All datasets use 128-frame windows (DexYCB excluded due to 64-frame mismatch)
+# Requires: DATASET_CONFIG=datasets_video_wds.yaml
+defaults:
+  - /data_filtering: low1
+
+DATASETS:
+  TRAIN:
+    HO3D-SEQ-TRAIN:
+      WEIGHT: 0.3
+    INTERHAND30FPS-SEQ-TRAIN:
+      WEIGHT: 0.35
+    REINTERHAND-SEQ-TRAIN:
+      WEIGHT: 0.35
+  VAL:
+    HO3D-SEQ-VAL:
+      WEIGHT: 1.0
+
+  MOCAP: FREIHAND-MOCAP

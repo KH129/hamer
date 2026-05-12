@@ -1,0 +1,14 @@
+# Local video dataset config — paths to blob mount on dev machine
+
+HO3D-TRAIN:
+    TYPE: SeqDataset
+    URLS: /datadisk/t-zeyihuang/mercury-t-zeyihuang2/data/hamer_training_data/video_data/ho3d-train
+    epoch_size: 83_325
+
+HO3D-VAL:
+    TYPE: SeqDataset
+    URLS: /datadisk/t-zeyihuang/mercury-t-zeyihuang2/data/hamer_training_data/video_data/ho3d-val
+    epoch_size: 10_000
+
+FREIHAND-MOCAP:
+    DATASET_FILE: /datadisk/t-zeyihuang/mercury-t-zeyihuang2/data/hamer_training_data/freihand_mocap.npz

@@ -1,5 +1,6 @@
 from inspect import isfunction
-from typing import Callable, Optional
+from typing import Callable, Optional, List, Tuple
+import math
 
 import torch
 from einops import rearrange
@@ -84,6 +85,113 @@ class Attention(nn.Module):
         out = torch.matmul(attn, v)
         out = rearrange(out, "b h n d -> b n (h d)")
         return self.to_out(out)
+
+
+def sinusoidal_positional_embedding(
+    positions: torch.Tensor,
+    dim: int,
+    device=None,
+    dtype=None,
+) -> torch.Tensor:
+    """Standard sinusoidal PE (Vaswani et al.). Returns (T, dim)."""
+    if device is None:
+        device = positions.device
+    if dtype is None:
+        dtype = torch.float32
+    positions = positions.to(device=device)
+    half_dim = dim // 2
+    div_term = torch.exp(
+        torch.arange(half_dim, device=device, dtype=dtype) * (-math.log(10000.0) / half_dim)
+    )
+    angle = positions.to(dtype=dtype).unsqueeze(1) * div_term.unsqueeze(0)
+    pe = torch.zeros((positions.shape[0], dim), device=device, dtype=dtype)
+    pe[:, 0:half_dim] = torch.sin(angle)
+    pe[:, half_dim:2 * half_dim] = torch.cos(angle)
+    return pe
+
+
+class CausalSelfAttentionWithCache(nn.Module):
+    """Causal self-attention with KV caching for temporal streaming."""
+
+    def __init__(self, dim, heads=8, dim_head=64, dropout=0.0):
+        super().__init__()
+        inner_dim = heads * dim_head
+        self.heads = heads
+        self.dim_head = dim_head
+        self.scale = dim_head ** -0.5
+        project_out = not (heads == 1 and dim_head == dim)
+
+        self.to_q = nn.Linear(dim, inner_dim, bias=False)
+        self.to_k = nn.Linear(dim, inner_dim, bias=False)
+        self.to_v = nn.Linear(dim, inner_dim, bias=False)
+
+        self.attend = nn.Softmax(dim=-1)
+        self.dropout = nn.Dropout(dropout)
+
+        self.to_out = (
+            nn.Sequential(nn.Linear(inner_dim, dim), nn.Dropout(dropout))
+            if project_out
+            else nn.Identity()
+        )
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        past_kv: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
+        use_cache: bool = True,
+        max_cache_len: int = 128,
+        kv_drop_rate: float = 0.0,
+    ):
+        B, T, D = x.shape
+
+        q = rearrange(self.to_q(x), "b t (h d) -> b h t d", h=self.heads)
+        k = rearrange(self.to_k(x), "b t (h d) -> b h t d", h=self.heads)
+        v = rearrange(self.to_v(x), "b t (h d) -> b h t d", h=self.heads)
+
+        if past_kv is not None:
+            past_k, past_v = past_kv
+            # Random temporal masking: drop past KV entries during training
+            if self.training and kv_drop_rate > 0 and past_k.shape[2] > 0:
+                S_past_orig = past_k.shape[2]
+                keep_mask = torch.rand(S_past_orig, device=x.device) > kv_drop_rate
+                # Always keep at least 1 entry
+                if not keep_mask.any():
+                    keep_mask[0] = True
+                past_k = past_k[:, :, keep_mask, :]
+                past_v = past_v[:, :, keep_mask, :]
+            k_all = torch.cat([past_k, k], dim=2)
+            v_all = torch.cat([past_v, v], dim=2)
+        else:
+            k_all, v_all = k, v
+
+        S_total = k_all.shape[2]
+        S_past = S_total - T
+
+        # Causal mask: query t can attend to keys ≤ S_past + t
+        idx_q = torch.arange(T, device=x.device)
+        idx_k = torch.arange(S_total, device=x.device)
+        allowed = idx_k.unsqueeze(0) <= (S_past + idx_q).unsqueeze(1)  # (T, S_total)
+
+        dots = torch.matmul(q, k_all.transpose(-1, -2)) * self.scale
+        dots = dots.masked_fill(~allowed.unsqueeze(0).unsqueeze(0), float("-inf"))
+
+        attn = self.attend(dots)
+        attn = self.dropout(attn)
+
+        out = torch.matmul(attn, v_all)
+        out = rearrange(out, "b h t d -> b t (h d)")
+        out = self.to_out(out)
+
+        new_past = None
+        if use_cache:
+            if S_total > max_cache_len:
+                k_keep = k_all[:, :, -max_cache_len:, :].contiguous()
+                v_keep = v_all[:, :, -max_cache_len:, :].contiguous()
+            else:
+                k_keep, v_keep = k_all, v_all
+            new_past = (k_keep, v_keep)
+
+        return out, new_past
 
 
 class CrossAttention(nn.Module):
@@ -199,6 +307,85 @@ class TransformerCrossAttn(nn.Module):
             x = cross_attn(x, *args, context=context_list[i]) + x
             x = ff(x, *args) + x
         return x
+
+
+class CausalTransformerCrossAttn(nn.Module):
+    """Decoder with causal self-attention (with KV cache) + cross-attention."""
+
+    def __init__(
+        self,
+        dim: int,
+        depth: int,
+        heads: int,
+        dim_head: int,
+        mlp_dim: int,
+        dropout: float = 0.0,
+        norm: str = "layer",
+        norm_cond_dim: int = -1,
+        context_dim: Optional[int] = None,
+        max_cache_len: int = 128,
+        per_frame_cross_attn: bool = False,
+    ):
+        super().__init__()
+        self.max_cache_len = max_cache_len
+        self.per_frame_cross_attn = per_frame_cross_attn
+
+        self.layers = nn.ModuleList([])
+        for _ in range(depth):
+            sa = CausalSelfAttentionWithCache(dim, heads=heads, dim_head=dim_head, dropout=dropout)
+            ca = CrossAttention(
+                dim, context_dim=context_dim, heads=heads, dim_head=dim_head, dropout=dropout
+            )
+            ff = FeedForward(dim, mlp_dim, dropout=dropout)
+            self.layers.append(
+                nn.ModuleList(
+                    [
+                        PreNorm(dim, sa, norm=norm, norm_cond_dim=norm_cond_dim),
+                        PreNorm(dim, ca, norm=norm, norm_cond_dim=norm_cond_dim),
+                        PreNorm(dim, ff, norm=norm, norm_cond_dim=norm_cond_dim),
+                    ]
+                )
+            )
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        *args,
+        context=None,
+        context_list=None,
+        past_kv: Optional[List[Tuple[torch.Tensor, torch.Tensor]]] = None,
+        use_cache: bool = True,
+        kv_drop_rate: float = 0.0,
+    ):
+        if context_list is None:
+            context_list = [context] * len(self.layers)
+
+        if past_kv is None:
+            past_kv = [None] * len(self.layers)
+
+        new_past_kv = []
+        for i, (self_attn_prenorm, cross_attn, ff) in enumerate(self.layers):
+            # Causal self-attention: PreNorm normalizes x, then fn returns (out, cache)
+            normed_x = self_attn_prenorm.norm(x)
+            sa_out, layer_cache = self_attn_prenorm.fn(
+                normed_x, past_kv=past_kv[i], use_cache=use_cache,
+                max_cache_len=self.max_cache_len, kv_drop_rate=kv_drop_rate,
+            )
+            x = sa_out + x
+            new_past_kv.append(layer_cache)
+
+            # Cross-attention (no cache needed)
+            if self.per_frame_cross_attn:
+                B, T, D = x.shape
+                x_flat = x.reshape(B * T, 1, D)
+                ca_out = cross_attn(x_flat, *args, context=context_list[i])
+                x = ca_out.reshape(B, T, D) + x
+            else:
+                x = cross_attn(x, *args, context=context_list[i]) + x
+
+            x = ff(x, *args) + x
+
+        return x, new_past_kv
 
 
 class DropTokenDropout(nn.Module):
@@ -355,4 +542,87 @@ class TransformerDecoder(nn.Module):
 
         x = self.transformer(x, *args, context=context, context_list=context_list)
         return x
+
+
+class CausalTransformerDecoder(nn.Module):
+    """Decoder with causal self-attention, KV caching, and sinusoidal PE."""
+
+    def __init__(
+        self,
+        num_tokens: int,
+        token_dim: int,
+        dim: int,
+        depth: int,
+        heads: int,
+        mlp_dim: int,
+        dim_head: int = 64,
+        dropout: float = 0.0,
+        emb_dropout: float = 0.0,
+        emb_dropout_type: str = 'normal',
+        norm: str = "layer",
+        norm_cond_dim: int = -1,
+        context_dim: Optional[int] = None,
+        skip_token_embedding: bool = False,
+        max_cache_len: int = 128,
+        per_frame_cross_attn: bool = False,
+    ):
+        super().__init__()
+        self.dim = dim
+        self.max_cache_len = max_cache_len
+
+        if not skip_token_embedding:
+            self.to_token_embedding = nn.Linear(token_dim, dim)
+        else:
+            self.to_token_embedding = nn.Identity()
+            if token_dim != dim:
+                raise ValueError(
+                    f"token_dim ({token_dim}) != dim ({dim}) when skip_token_embedding is True"
+                )
+
+        if emb_dropout_type == "zero":
+            self.dropout = ZeroTokenDropout(emb_dropout)
+        elif emb_dropout_type == "normal":
+            self.dropout = nn.Dropout(emb_dropout)
+        else:
+            self.dropout = DropTokenDropout(emb_dropout)
+
+        self.transformer = CausalTransformerCrossAttn(
+            dim,
+            depth,
+            heads,
+            dim_head,
+            mlp_dim,
+            dropout,
+            norm=norm,
+            norm_cond_dim=norm_cond_dim,
+            context_dim=context_dim,
+            max_cache_len=max_cache_len,
+            per_frame_cross_attn=per_frame_cross_attn,
+        )
+
+    def forward(
+        self,
+        inp: torch.Tensor,
+        *args,
+        context=None,
+        context_list=None,
+        start_pos: int = 0,
+        past_kv: Optional[List[Tuple[torch.Tensor, torch.Tensor]]] = None,
+        use_cache: bool = True,
+        kv_drop_rate: float = 0.0,
+    ):
+        x = self.to_token_embedding(inp)
+        x = self.dropout(x)
+
+        # Sinusoidal positional embedding (supports arbitrary positions for caching)
+        T = x.shape[1]
+        pos = torch.arange(start_pos, start_pos + T, device=x.device, dtype=torch.long)
+        pe = sinusoidal_positional_embedding(pos, self.dim, device=x.device, dtype=x.dtype)
+        x = x + pe.unsqueeze(0)
+
+        x, new_past_kv = self.transformer(
+            x, *args, context=context, context_list=context_list,
+            past_kv=past_kv, use_cache=use_cache, kv_drop_rate=kv_drop_rate,
+        )
+        return x, new_past_kv
 

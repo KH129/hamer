@@ -1,0 +1,14 @@
+# @package _global_
+# Per-frame training on HO3D train split, evaluating on HO3D val split
+defaults:
+  - /data_filtering: low1
+
+DATASETS:
+  TRAIN:
+    HO3D-TRAIN-IMG:
+      WEIGHT: 1.0
+  VAL:
+    HO3D-TRAIN-IMG:
+      WEIGHT: 1.0
+
+  MOCAP: FREIHAND-MOCAP

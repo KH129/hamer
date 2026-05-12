@@ -1,0 +1,15 @@
+# @package _global_
+# Single-dataset WebDataset config: HO3D only
+# For isolating temporal attention effects without multi-dataset confounds
+defaults:
+  - /data_filtering: low1
+
+DATASETS:
+  TRAIN:
+    HO3D-SEQ-TRAIN:
+      WEIGHT: 1.0
+  VAL:
+    HO3D-SEQ-VAL:
+      WEIGHT: 1.0
+
+  MOCAP: FREIHAND-MOCAP

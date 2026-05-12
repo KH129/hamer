@@ -1,0 +1,17 @@
+# @package _global_
+defaults:
+  - /data_filtering: low1
+
+DATASETS:
+  TRAIN:
+    HO3D-TRAIN:
+      WEIGHT: 0.4
+    DEXYCB-TRAIN:
+      WEIGHT: 0.3
+    INTERHAND26M-TRAIN:
+      WEIGHT: 0.3
+  VAL:
+    HO3D-VAL:
+      WEIGHT: 1.0
+
+  MOCAP: FREIHAND-MOCAP

@@ -1,0 +1,36 @@
+# Video WebDataset config — pre-packed temporal windows in tar shards
+# Used with VideoDataModule which streams from WebDataset tars
+# Paths use /mnt/t-zeyihuang (Azure blob fuse mount)
+
+HO3D-SEQ-TRAIN:
+    TYPE: SeqWebDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_webdataset/ho3d-train/{000000..000009}.tar
+    WINDOW_SIZE: 128
+    epoch_size: 928
+
+HO3D-SEQ-VAL:
+    TYPE: SeqWebDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_webdataset/ho3d-val/{000000..000003}.tar
+    WINDOW_SIZE: 128
+    epoch_size: 306
+
+DEXYCB-SEQ-TRAIN:
+    TYPE: SeqWebDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_webdataset/dexycb-train/{000000..000016}.tar
+    WINDOW_SIZE: 64
+    epoch_size: 1700
+
+INTERHAND30FPS-SEQ-TRAIN:
+    TYPE: SeqWebDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_webdataset/interhand30fps-train/{000000..000145}.tar
+    WINDOW_SIZE: 128
+    epoch_size: 14525
+
+REINTERHAND-SEQ-TRAIN:
+    TYPE: SeqWebDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_webdataset/reinterhand-train/shard_{00000..00146}.tar
+    WINDOW_SIZE: 128
+    epoch_size: 14700
+
+FREIHAND-MOCAP:
+    DATASET_FILE: /mnt/t-zeyihuang/data/hamer_training_data/freihand_mocap.npz

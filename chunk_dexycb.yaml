@@ -1,0 +1,49 @@
+description: Chunk DexYCB pkl files into SeqDataset npz format
+
+target:
+  service: Singularity
+  name: msrresrchbasicvc
+  resource_group: gcr-singularity
+  workspace_name: azmlws2igshare
+
+environment:
+  image: amlt-sing/acpt-torch2.7.1-py3.10-cuda12.6-ubuntu22.04
+  setup:
+    - export OPENSSL_FIPS=0
+    - export OPENSSL_CONF=/dev/null
+    - pip install -v -e third-party/ViTPose
+    - pip install -e .[all]
+    - pip install numpy==1.26.1
+    - pip uninstall --yes opencv-python
+    - pip install opencv-python-headless
+
+storage:
+  output:
+    storage_account_name: igshare
+    container_name: t-zeyihuang
+    mount_dir: /mnt/output
+  external:
+    storage_account_name: igshare
+    container_name: t-zeyihuang
+    mount_dir: /mnt/t-zeyihuang
+
+code:
+  local_dir: /datadisk/t-zeyihuang/hamer_clean
+
+jobs:
+- name: chunk_dexycb
+  sku: G1
+  process_count_per_node: 1
+  sla_tier: Basic
+  identity: managed
+  command:
+  - export OPENSSL_FIPS=0 && export OPENSSL_CONF=/dev/null &&
+    python scripts/chunk_dataset.py
+      --input_dir /mnt/t-zeyihuang/data/hamer_training_data/video_data/dexs0-train
+      --output_dir /mnt/t-zeyihuang/data/hamer_training_data/video_data/dexs0-train/chunked_data
+      --chunk_size 8
+      --num_workers 16
+  submit_args:
+    env:
+      MKL_THREADING_LAYER: GNU
+      LD_PRELOAD: /usr/lib/x86_64-linux-gnu/libstdc++.so.6

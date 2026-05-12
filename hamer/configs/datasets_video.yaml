@@ -1,0 +1,45 @@
+# Video dataset config — maps dataset names to SeqDataset paths
+# Used with data/video.yaml which selects which datasets to train/val on
+# Paths use /mnt/t-zeyihuang (Azure blob mount); for local use datasets_video_local.yaml
+
+HO3D-TRAIN:
+    TYPE: SeqDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_data/ho3d-train
+    epoch_size: 83_325
+
+HO3D-VAL:
+    TYPE: SeqDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_data/ho3d-val
+    epoch_size: 10_000
+
+HO3D-TRAIN-SPLIT:
+    TYPE: SeqDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_data/ho3d-train
+    INDEX_FILE: index2_train.jsonl
+    epoch_size: 64_984
+
+HO3D-TRAINVAL:
+    TYPE: SeqDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_data/ho3d-train
+    INDEX_FILE: index2_val.jsonl
+    epoch_size: 18_176
+
+HO3D-TRAIN-IMG:
+    TYPE: ImageDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/dataset_tars/ho3d-train/{000000..000083}.tar
+    epoch_size: 83_325
+
+FREIHAND-MOCAP:
+    DATASET_FILE: /mnt/t-zeyihuang/data/hamer_training_data/freihand_mocap.npz
+
+DEXYCB-TRAIN:
+    TYPE: SeqDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_data/dexs0-train
+    WINDOW_SIZE: 64
+    WINDOW_STRIDE: 32
+    epoch_size: 349_400
+
+INTERHAND26M-TRAIN:
+    TYPE: SeqDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_data/interhand26m-train/chunked_data
+    epoch_size: 1_400_000

@@ -1,0 +1,13 @@
+# @package _global_
+defaults:
+  - /data_filtering: low1
+
+DATASETS:
+  TRAIN:
+    HO3D-TRAIN-SPLIT:
+      WEIGHT: 1.0
+  VAL:
+    HO3D-TRAINVAL:
+      WEIGHT: 1.0
+
+  MOCAP: FREIHAND-MOCAP

@@ -1,0 +1,58 @@
+description: Clean HaMeR - v11c 5k steps, ckpt every 1000 (chunk=16, window=128, stride=64)
+
+target: 
+  service: Singularity 
+  name: msrresrchbasicvc
+  resource_group: gcr-singularity
+  workspace_name: azmlws2igshare 
+
+environment:
+  image: amlt-sing/acpt-torch2.7.1-py3.10-cuda12.6-ubuntu22.04
+  setup:
+    - export OPENSSL_FIPS=0
+    - export OPENSSL_CONF=/dev/null
+    - pip install tensorboard gdown
+    - pip install -v -e third-party/ViTPose
+    - pip install git+https://github.com/facebookresearch/detectron2.git --no-build-isolation
+    - pip install git+https://github.com/mattloper/chumpy.git --no-build-isolation
+    - pip install -e .[all]
+    - pip install pyrootutils
+    - pip install webdataset
+    - pip install hydra-core hydra-submitit-launcher hydra-colorlog rich
+    - pip install gdown scikit-image pyrender smplx==0.1.28 timm==1.0.22 einops xtcocotools pandas
+    - pip uninstall --yes opencv-python
+    - pip install opencv-python-headless
+    - pip install numpy==1.26.1
+    - sudo apt-get -y install freeglut3-dev
+    - sudo apt-get -y install libglfw3-dev libgles2-mesa-dev
+    - pip install open_clip_torch tensorboard
+
+storage: 
+  output: 
+    storage_account_name: igshare 
+    container_name: t-zeyihuang
+    mount_dir: /mnt/output
+  external:
+    storage_account_name: igshare
+    container_name: t-zeyihuang
+    mount_dir: /mnt/t-zeyihuang
+
+code:
+  local_dir: /datadisk/t-zeyihuang/hamer_clean
+
+jobs:
+- name: prod
+  sku: NDv4:40G4
+  process_count_per_node: 1
+  sla_tier: Standard
+  identity: managed
+  command:
+  - export OPENSSL_FIPS=0 && export OPENSSL_CONF=/dev/null && TORCH_NCCL_BLOCKING_WAIT=0 NCCL_DEBUG=WARN torchrun --nproc_per_node=4 --standalone train_video.py exp_name=hamer_clean_full_causal_w128_c16 data=video experiment=hamer_vit_transformer_video trainer=gpu trainer.devices=4 launcher=local +MODEL.BACKBONE.GRADIENT_CHECKPOINT=true trainer.precision=bf16-mixed trainer.limit_val_batches=10 ++GENERAL.CHECKPOINT_STEPS=1000 ++GENERAL.LOG_STEPS=50 ++GENERAL.VAL_STEPS=1000 +GENERAL.NCCL_TIMEOUT=1800 +GENERAL.DDP_FIND_UNUSED=true ++LOSS_WEIGHTS.ADVERSARIAL=0.0005 ++TRAIN.GRAD_CLIP_VAL=1.0 ++trainer.max_steps=5000 ++MODEL.MANO_HEAD.CAUSAL_ATTENTION=true ++MODEL.MANO_HEAD.PER_FRAME_CROSS_ATTN=true +TRAIN.TBPTT=true +TRAIN.CHUNK_SIZE=16 ++TRAIN.WINDOW_SIZE=128 ++TRAIN.WINDOW_STRIDE=64 ++MANO.DATA_DIR=/mnt/t-zeyihuang/data/_DATA/data/ ++TRAIN.LR=5e-6 ++paths.output_dir=/mnt/output/hamer_clean_full_w128c16_h200b_v11e_lowlr
+  submit_args:
+    env:
+      {
+        MKL_THREADING_LAYER: GNU,
+        LD_PRELOAD: /usr/lib/x86_64-linux-gnu/libstdc++.so.6,
+        OPENSSL_FIPS: "0",
+        OPENSSL_CONF: /dev/null
+      }

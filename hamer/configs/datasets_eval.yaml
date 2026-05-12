@@ -7,7 +7,7 @@ FREIHAND-VAL:
 HO3D-VAL:
     TYPE: ImageDataset
     DATASET_FILE: hamer_evaluation_data/ho3d_val.npz
-    IMG_DIR: /home/user/datasets/HO3D_v2/evaluation/
+    IMG_DIR: /datadisk/t-zeyihuang/HO3D/evaluation/
     KEYPOINT_LIST: [0] # Dummy
 
 EGO4D-TEST-ALL:
@@ -63,3 +63,15 @@ NEWDAYS-TEST-OCC:
     DATASET_FILE: hamer_evaluation_data/TEST_newdays_img_occ.npz
     IMG_DIR: /home/user/datasets/HInt_annotation_partial/TEST_newdays_img/
     KEYPOINT_LIST: [0] # Dummy
+
+HO3D-SEQ-TRAIN:
+    TYPE: SeqDataset
+    DATASET_FILE: /datadisk/t-zeyihuang/mercury-t-zeyihuang2/data/hamer_training_data/video_data/ho3d-train
+    IMG_DIR: ''
+    KEYPOINT_LIST: [0]
+
+HO3D-SEQ-VAL:
+    TYPE: SeqDataset
+    DATASET_FILE: /datadisk/t-zeyihuang/mercury-t-zeyihuang2/data/hamer_training_data/video_data/ho3d-val
+    IMG_DIR: ''
+    KEYPOINT_LIST: [0]
