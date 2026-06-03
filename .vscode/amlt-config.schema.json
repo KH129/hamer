@@ -168,11 +168,18 @@
           "description": "Docker registry username (for private registries)."
         },
         "setup": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Shell commands to run before the job starts (after MPI setup). Use $$VAR to pass environment variables literally. Example: `['pip install torch', 'apt-get update']`."
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "description": "Shell commands to run before the job starts (after MPI setup). Can be a list of strings or a single string (including YAML block scalars with '|'). Use $$VAR to pass environment variables literally."
         },
         "image_setup": {
           "type": "array",
@@ -438,12 +445,23 @@
           "type": "boolean",
           "description": "Enable MPI distributed training. Requires process_count_per_node > 0."
         },
+        "identity": {
+          "type": "string",
+          "description": "Identity type for the job: 'user' or 'managed'. On Volcano, set AMLT_VOLCANO_SERVICE_ACCOUNT in environment_variables to enable managed identity."
+        },
         "command": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Shell commands to execute. Each list item is a separate command line. Commands run from the uploaded code directory (code.local_dir). Write outputs to $AMLT_OUTPUT_DIR for Amulet-managed results retrieval. Use $$VAR to pass environment variables literally (single $ is interpolated from the local environment at submission time)."
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "description": "Shell commands to execute. Can be a list (each item is a separate command line) or a single string (including multiline YAML block scalars with '|'). Commands run from the uploaded code directory (code.local_dir). Write outputs to $AMLT_OUTPUT_DIR for Amulet-managed results retrieval. Use $$VAR to pass environment variables literally (single $ is interpolated from the local environment at submission time)."
         },
         "submit_args": {
           "allOf": [
@@ -495,7 +513,7 @@
       ],
       "additionalProperties": false,
       "patternProperties": {
-        "^(archived_data|attachments|azml_int|execution_mode|identity)$": true
+        "^(archived_data|attachments|azml_int|execution_mode)$": true
       },
       "description": "A single job definition."
     },
@@ -634,6 +652,22 @@
               ],
               "description": "Comma-separated list of Kubernetes nodes to exclude from scheduling. Volcano only."
             },
+            "AMLT_VOLCANO_MANAGED_IDENTITY": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ],
+              "description": "Client ID (GUID) or ARM resource ID of a user-assigned managed identity for Volcano jobs. Configures a Kubernetes service account with federated credentials. Preferred over AMLT_VOLCANO_SERVICE_ACCOUNT."
+            },
+            "AMLT_VOLCANO_SERVICE_ACCOUNT": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ],
+              "description": "Name of a pre-existing Kubernetes service account to use for Volcano jobs (legacy). Prefer AMLT_VOLCANO_MANAGED_IDENTITY for new workloads."
+            },
             "_AZUREML_SINGULARITY_JOB_UAI": {
               "type": [
                 "string",
@@ -712,6 +746,10 @@
         "datastore_name": {
           "type": "string",
           "description": "Name of an existing AzureML datastore (alternative to storage_account_name)."
+        },
+        "pvc_name": {
+          "type": "string",
+          "description": "Kubernetes PersistentVolumeClaim name (Volcano backend only). Mutually exclusive with blob/datastore fields. Use `is_output: false` for read-only mounts."
         }
       },
       "additionalProperties": false,

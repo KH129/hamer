@@ -132,7 +132,7 @@ def run_ablation(args):
         video_id, chunk_idx, frame_offset, _ = windows[i]
 
         with torch.no_grad():
-            output = run_chunked_inference(model, batch, args.window_size, args.chunk_size)
+            output, _, _ = run_chunked_inference(model, batch, args.window_size, args.chunk_size)
 
         openpose_to_mano = [0, 5, 6, 7, 9, 10, 11, 17, 18, 19, 13, 14, 15, 1, 2, 3, 4, 8, 12, 16, 20]
         pred_j = output['pred_keypoints_3d'][keep_from:][:, openpose_to_mano].cpu().numpy()

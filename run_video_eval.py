@@ -55,7 +55,7 @@ def eval_checkpoint(ckpt_path, dataset_name='HO3D-SEQ-TRAIN', window_size=16, ch
         keep_from = keep_from_list[i]
 
         with torch.no_grad():
-            output = run_chunked_inference(model, batch, window_size, chunk_size)
+            output, _, _ = run_chunked_inference(model, batch, window_size, chunk_size)
 
             # Compute GT from MANO params
             gt_mano = {k: v.squeeze(0) for k, v in batch['mano_params'].items()}

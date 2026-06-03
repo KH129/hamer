@@ -1,0 +1,9 @@
+defaults:
+  window_size: auto
+  chunk_size: auto
+  streaming: false
+  sku: NC_A100_v4:80G1
+  sla_tier: Basic
+
+pairs:
+  - {exp: exp_h1_w32_from10k, step: 60000}

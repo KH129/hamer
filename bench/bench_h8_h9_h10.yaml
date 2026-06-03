@@ -1,0 +1,100 @@
+description: "HO3D-VAL bench for H8/H9/H10 — chunked and streaming modes. Launch as ckpts arrive."
+
+target:
+  service: Singularity
+  name: msrresrchbasicvc
+  resource_group: gcr-singularity
+  workspace_name: azmlws2igshare
+
+environment:
+  image: amlt-sing/acpt-torch2.7.1-py3.10-cuda12.6-ubuntu22.04
+  setup:
+    - export OPENSSL_FIPS=0
+    - export OPENSSL_CONF=/dev/null
+    - pip install tensorboard gdown
+    - pip install -v -e third-party/ViTPose
+    - pip install git+https://github.com/facebookresearch/detectron2.git --no-build-isolation
+    - pip install git+https://github.com/mattloper/chumpy.git --no-build-isolation
+    - pip install -e .[all]
+    - pip install pyrootutils webdataset
+    - pip install hydra-core hydra-submitit-launcher hydra-colorlog rich
+    - pip install gdown scikit-image pyrender smplx==0.1.28 timm==1.0.22 einops xtcocotools pandas
+    - pip uninstall --yes opencv-python
+    - pip install opencv-python-headless
+    - pip install numpy==1.26.1
+    - sudo apt-get -y install freeglut3-dev libglfw3-dev libgles2-mesa-dev
+    - pip install open_clip_torch tensorboard
+
+storage:
+  output:
+    storage_account_name: igshare
+    container_name: t-zeyihuang
+    mount_dir: /mnt/output
+  external:
+    storage_account_name: igshare
+    container_name: t-zeyihuang
+    mount_dir: /mnt/t-zeyihuang
+
+code:
+  local_dir: /datadisk/t-zeyihuang/hamer_clean
+
+jobs:
+# ---------------- H8 (sinks, W=128) ----------------
+- name: eval_h8_s10k_w128c16_chunked
+  sku: NC_A100_v4:80G1
+  process_count_per_node: 1
+  sla_tier: Basic
+  identity: managed
+  command:
+  - export OPENSSL_FIPS=0 && export OPENSSL_CONF=/dev/null && export CKPT_PATH="/mnt/output/exp_h8_w128_c16_sink4/checkpoints/epoch=*-step=10000.ckpt" && export MODEL_CONFIG="/mnt/output/exp_h8_w128_c16_sink4/model_config.yaml" && export OUT_DIR="/mnt/output/bench/exp_h8_w128_c16_sink4/step10000_w128c16_sfalse" && export WINDOW_SIZE=128 && export CHUNK_SIZE=16 && export STREAMING=false && export GT_DIR="/mnt/t-zeyihuang/data/ho3d_gt" && export HO3D_VAL_DIR="/mnt/t-zeyihuang/data/hamer_training_data/video_data/ho3d-val" && bash bench/azure_eval.sh
+  submit_args:
+    env: {MKL_THREADING_LAYER: GNU, LD_PRELOAD: /usr/lib/x86_64-linux-gnu/libstdc++.so.6, OPENSSL_FIPS: "0", OPENSSL_CONF: /dev/null}
+- name: eval_h8_s10k_w128c16_streaming
+  sku: NC_A100_v4:80G1
+  process_count_per_node: 1
+  sla_tier: Basic
+  identity: managed
+  command:
+  - export OPENSSL_FIPS=0 && export OPENSSL_CONF=/dev/null && export CKPT_PATH="/mnt/output/exp_h8_w128_c16_sink4/checkpoints/epoch=*-step=10000.ckpt" && export MODEL_CONFIG="/mnt/output/exp_h8_w128_c16_sink4/model_config.yaml" && export OUT_DIR="/mnt/output/bench/exp_h8_w128_c16_sink4/step10000_w128c16_strue" && export WINDOW_SIZE=128 && export CHUNK_SIZE=16 && export STREAMING=true && export GT_DIR="/mnt/t-zeyihuang/data/ho3d_gt" && export HO3D_VAL_DIR="/mnt/t-zeyihuang/data/hamer_training_data/video_data/ho3d-val" && bash bench/azure_eval.sh
+  submit_args:
+    env: {MKL_THREADING_LAYER: GNU, LD_PRELOAD: /usr/lib/x86_64-linux-gnu/libstdc++.so.6, OPENSSL_FIPS: "0", OPENSSL_CONF: /dev/null}
+
+# ---------------- H9 (sinks + long cache, W=256) ----------------
+- name: eval_h9_s10k_w256c16_chunked
+  sku: NC_A100_v4:80G1
+  process_count_per_node: 1
+  sla_tier: Basic
+  identity: managed
+  command:
+  - export OPENSSL_FIPS=0 && export OPENSSL_CONF=/dev/null && export CKPT_PATH="/mnt/output/exp_h9_w256_c16_sink4_M2/checkpoints/epoch=*-step=10000.ckpt" && export MODEL_CONFIG="/mnt/output/exp_h9_w256_c16_sink4_M2/model_config.yaml" && export OUT_DIR="/mnt/output/bench/exp_h9_w256_c16_sink4_M2/step10000_w256c16_sfalse" && export WINDOW_SIZE=256 && export CHUNK_SIZE=16 && export STREAMING=false && export GT_DIR="/mnt/t-zeyihuang/data/ho3d_gt" && export HO3D_VAL_DIR="/mnt/t-zeyihuang/data/hamer_training_data/video_data/ho3d-val" && bash bench/azure_eval.sh
+  submit_args:
+    env: {MKL_THREADING_LAYER: GNU, LD_PRELOAD: /usr/lib/x86_64-linux-gnu/libstdc++.so.6, OPENSSL_FIPS: "0", OPENSSL_CONF: /dev/null}
+- name: eval_h9_s10k_w256c16_streaming
+  sku: NC_A100_v4:80G1
+  process_count_per_node: 1
+  sla_tier: Basic
+  identity: managed
+  command:
+  - export OPENSSL_FIPS=0 && export OPENSSL_CONF=/dev/null && export CKPT_PATH="/mnt/output/exp_h9_w256_c16_sink4_M2/checkpoints/epoch=*-step=10000.ckpt" && export MODEL_CONFIG="/mnt/output/exp_h9_w256_c16_sink4_M2/model_config.yaml" && export OUT_DIR="/mnt/output/bench/exp_h9_w256_c16_sink4_M2/step10000_w256c16_strue" && export WINDOW_SIZE=256 && export CHUNK_SIZE=16 && export STREAMING=true && export GT_DIR="/mnt/t-zeyihuang/data/ho3d_gt" && export HO3D_VAL_DIR="/mnt/t-zeyihuang/data/hamer_training_data/video_data/ho3d-val" && bash bench/azure_eval.sh
+  submit_args:
+    env: {MKL_THREADING_LAYER: GNU, LD_PRELOAD: /usr/lib/x86_64-linux-gnu/libstdc++.so.6, OPENSSL_FIPS: "0", OPENSSL_CONF: /dev/null}
+
+# ---------------- H10 (global-β, W=128) ----------------
+- name: eval_h10_s10k_w128c16_chunked
+  sku: NC_A100_v4:80G1
+  process_count_per_node: 1
+  sla_tier: Basic
+  identity: managed
+  command:
+  - export OPENSSL_FIPS=0 && export OPENSSL_CONF=/dev/null && export CKPT_PATH="/mnt/output/exp_h10_w128_c16_global_beta/checkpoints/epoch=*-step=10000.ckpt" && export MODEL_CONFIG="/mnt/output/exp_h10_w128_c16_global_beta/model_config.yaml" && export OUT_DIR="/mnt/output/bench/exp_h10_w128_c16_global_beta/step10000_w128c16_sfalse" && export WINDOW_SIZE=128 && export CHUNK_SIZE=16 && export STREAMING=false && export GT_DIR="/mnt/t-zeyihuang/data/ho3d_gt" && export HO3D_VAL_DIR="/mnt/t-zeyihuang/data/hamer_training_data/video_data/ho3d-val" && bash bench/azure_eval.sh
+  submit_args:
+    env: {MKL_THREADING_LAYER: GNU, LD_PRELOAD: /usr/lib/x86_64-linux-gnu/libstdc++.so.6, OPENSSL_FIPS: "0", OPENSSL_CONF: /dev/null}
+- name: eval_h10_s10k_w128c16_streaming
+  sku: NC_A100_v4:80G1
+  process_count_per_node: 1
+  sla_tier: Basic
+  identity: managed
+  command:
+  - export OPENSSL_FIPS=0 && export OPENSSL_CONF=/dev/null && export CKPT_PATH="/mnt/output/exp_h10_w128_c16_global_beta/checkpoints/epoch=*-step=10000.ckpt" && export MODEL_CONFIG="/mnt/output/exp_h10_w128_c16_global_beta/model_config.yaml" && export OUT_DIR="/mnt/output/bench/exp_h10_w128_c16_global_beta/step10000_w128c16_strue" && export WINDOW_SIZE=128 && export CHUNK_SIZE=16 && export STREAMING=true && export GT_DIR="/mnt/t-zeyihuang/data/ho3d_gt" && export HO3D_VAL_DIR="/mnt/t-zeyihuang/data/hamer_training_data/video_data/ho3d-val" && bash bench/azure_eval.sh
+  submit_args:
+    env: {MKL_THREADING_LAYER: GNU, LD_PRELOAD: /usr/lib/x86_64-linux-gnu/libstdc++.so.6, OPENSSL_FIPS: "0", OPENSSL_CONF: /dev/null}

@@ -111,14 +111,26 @@ def sinusoidal_positional_embedding(
 
 
 class CausalSelfAttentionWithCache(nn.Module):
-    """Causal self-attention with KV caching for temporal streaming."""
+    """Causal self-attention with KV caching for temporal streaming.
 
-    def __init__(self, dim, heads=8, dim_head=64, dropout=0.0):
+    Optional attention sink (StreamingLLM-style): if ``num_sink_tokens > 0`` the
+    layer holds learnable K/V parameters of shape ``(1, heads, S, dim_head)``
+    that are prepended to the K/V sequence inside *every* forward call. They
+    are never evicted by ``max_cache_len`` truncation and never dropped by
+    ``kv_drop_rate``. They have no positional encoding (queries do not get a
+    matching PE either, since PE is added at the embedding level upstream and
+    sinks live "outside time"). The cache returned to the caller contains
+    **only the non-sink portion**, so sinks are never duplicated across calls.
+    """
+
+    def __init__(self, dim, heads=8, dim_head=64, dropout=0.0,
+                 num_sink_tokens: int = 0):
         super().__init__()
         inner_dim = heads * dim_head
         self.heads = heads
         self.dim_head = dim_head
         self.scale = dim_head ** -0.5
+        self.num_sink_tokens = int(num_sink_tokens)
         project_out = not (heads == 1 and dim_head == dim)
 
         self.to_q = nn.Linear(dim, inner_dim, bias=False)
@@ -133,6 +145,15 @@ class CausalSelfAttentionWithCache(nn.Module):
             if project_out
             else nn.Identity()
         )
+
+        if self.num_sink_tokens > 0:
+            # Small init matches typical learnable PE scale (≈ N(0, 0.02))
+            self.sink_k = nn.Parameter(
+                torch.randn(1, heads, self.num_sink_tokens, dim_head) * 0.02
+            )
+            self.sink_v = nn.Parameter(
+                torch.randn(1, heads, self.num_sink_tokens, dim_head) * 0.02
+            )
 
     def forward(
         self,
@@ -150,7 +171,9 @@ class CausalSelfAttentionWithCache(nn.Module):
 
         if past_kv is not None:
             past_k, past_v = past_kv
-            # Random temporal masking: drop past KV entries during training
+            # Random temporal masking: drop past KV entries during training.
+            # Sinks are NOT in past_kv (we strip them before returning), so they
+            # are never affected by kv_drop_rate.
             if self.training and kv_drop_rate > 0 and past_k.shape[2] > 0:
                 S_past_orig = past_k.shape[2]
                 keep_mask = torch.rand(S_past_orig, device=x.device) > kv_drop_rate
@@ -164,16 +187,25 @@ class CausalSelfAttentionWithCache(nn.Module):
         else:
             k_all, v_all = k, v
 
+        # Prepend learnable sink K/V (never evicted, never PE-d, never dropped).
+        if self.num_sink_tokens > 0:
+            sink_k = self.sink_k.to(dtype=k_all.dtype).expand(B, -1, -1, -1)
+            sink_v = self.sink_v.to(dtype=v_all.dtype).expand(B, -1, -1, -1)
+            k_all = torch.cat([sink_k, k_all], dim=2)
+            v_all = torch.cat([sink_v, v_all], dim=2)
+
         S_total = k_all.shape[2]
         S_past = S_total - T
 
-        # Causal mask: query t can attend to keys ≤ S_past + t
-        idx_q = torch.arange(T, device=x.device)
-        idx_k = torch.arange(S_total, device=x.device)
-        allowed = idx_k.unsqueeze(0) <= (S_past + idx_q).unsqueeze(1)  # (T, S_total)
-
+        # Block-wise causal: bidirectional within current chunk, causal across chunks.
+        # All T query positions can attend to all S_past (past chunks) + all T (current chunk).
+        # This is equivalent to no masking at all — past is via KV cache (always visible),
+        # current chunk is bidirectional. Future chunks are never in the KV cache.
+        # So we only need masking when there's no past and T > 1 with strict causal.
+        # With block-wise causal: no mask needed — all keys are valid for all queries.
         dots = torch.matmul(q, k_all.transpose(-1, -2)) * self.scale
-        dots = dots.masked_fill(~allowed.unsqueeze(0).unsqueeze(0), float("-inf"))
+        # No masking needed: past keys (from KV cache) are always from earlier chunks,
+        # current chunk keys are bidirectional. Future chunks are never present.
 
         attn = self.attend(dots)
         attn = self.dropout(attn)
@@ -184,11 +216,23 @@ class CausalSelfAttentionWithCache(nn.Module):
 
         new_past = None
         if use_cache:
-            if S_total > max_cache_len:
-                k_keep = k_all[:, :, -max_cache_len:, :].contiguous()
-                v_keep = v_all[:, :, -max_cache_len:, :].contiguous()
+            # Strip sinks from k_all/v_all before caching — they are re-prepended
+            # fresh on the next call from self.sink_k/sink_v.
+            S = self.num_sink_tokens
+            if S > 0:
+                k_nosink = k_all[:, :, S:, :]
+                v_nosink = v_all[:, :, S:, :]
             else:
-                k_keep, v_keep = k_all, v_all
+                k_nosink, v_nosink = k_all, v_all
+
+            S_nosink = k_nosink.shape[2]
+            # max_cache_len budgets the *non-sink* past plus current chunk
+            # (matching the original semantics when num_sink_tokens == 0).
+            if S_nosink > max_cache_len:
+                k_keep = k_nosink[:, :, -max_cache_len:, :].contiguous()
+                v_keep = v_nosink[:, :, -max_cache_len:, :].contiguous()
+            else:
+                k_keep, v_keep = k_nosink.contiguous(), v_nosink.contiguous()
             new_past = (k_keep, v_keep)
 
         return out, new_past
@@ -325,14 +369,19 @@ class CausalTransformerCrossAttn(nn.Module):
         context_dim: Optional[int] = None,
         max_cache_len: int = 128,
         per_frame_cross_attn: bool = False,
+        num_sink_tokens: int = 0,
     ):
         super().__init__()
         self.max_cache_len = max_cache_len
         self.per_frame_cross_attn = per_frame_cross_attn
+        self.num_sink_tokens = int(num_sink_tokens)
 
         self.layers = nn.ModuleList([])
         for _ in range(depth):
-            sa = CausalSelfAttentionWithCache(dim, heads=heads, dim_head=dim_head, dropout=dropout)
+            sa = CausalSelfAttentionWithCache(
+                dim, heads=heads, dim_head=dim_head, dropout=dropout,
+                num_sink_tokens=self.num_sink_tokens,
+            )
             ca = CrossAttention(
                 dim, context_dim=context_dim, heads=heads, dim_head=dim_head, dropout=dropout
             )
@@ -545,7 +594,7 @@ class TransformerDecoder(nn.Module):
 
 
 class CausalTransformerDecoder(nn.Module):
-    """Decoder with causal self-attention, KV caching, and sinusoidal PE."""
+    """Decoder with causal self-attention, KV caching, and configurable PE."""
 
     def __init__(
         self,
@@ -565,10 +614,14 @@ class CausalTransformerDecoder(nn.Module):
         skip_token_embedding: bool = False,
         max_cache_len: int = 128,
         per_frame_cross_attn: bool = False,
+        pe_type: str = 'sinusoidal',
+        num_sink_tokens: int = 0,
     ):
         super().__init__()
         self.dim = dim
         self.max_cache_len = max_cache_len
+        self.pe_type = pe_type
+        self.num_sink_tokens = int(num_sink_tokens)
 
         if not skip_token_embedding:
             self.to_token_embedding = nn.Linear(token_dim, dim)
@@ -598,7 +651,15 @@ class CausalTransformerDecoder(nn.Module):
             context_dim=context_dim,
             max_cache_len=max_cache_len,
             per_frame_cross_attn=per_frame_cross_attn,
+            num_sink_tokens=self.num_sink_tokens,
         )
+
+        # PE setup based on pe_type
+        if pe_type == 'learned':
+            self.learned_pe = nn.Parameter(torch.randn(1, max_cache_len, dim) * 0.02)
+        elif pe_type == 'none':
+            pass  # no PE at all
+        # 'sinusoidal' is computed on-the-fly in forward()
 
     def forward(
         self,
@@ -614,11 +675,17 @@ class CausalTransformerDecoder(nn.Module):
         x = self.to_token_embedding(inp)
         x = self.dropout(x)
 
-        # Sinusoidal positional embedding (supports arbitrary positions for caching)
+        # Positional embedding based on pe_type
         T = x.shape[1]
-        pos = torch.arange(start_pos, start_pos + T, device=x.device, dtype=torch.long)
-        pe = sinusoidal_positional_embedding(pos, self.dim, device=x.device, dtype=x.dtype)
-        x = x + pe.unsqueeze(0)
+        if self.pe_type == 'sinusoidal':
+            pos = torch.arange(start_pos, start_pos + T, device=x.device, dtype=torch.long)
+            pe = sinusoidal_positional_embedding(pos, self.dim, device=x.device, dtype=x.dtype)
+            x = x + pe.unsqueeze(0)
+        elif self.pe_type == 'learned':
+            # Index into learned PE table (wrap around if pos exceeds max_cache_len)
+            pos_indices = torch.arange(start_pos, start_pos + T, device=x.device) % self.max_cache_len
+            x = x + self.learned_pe[:, pos_indices.long(), :]
+        # pe_type == 'none': no PE added
 
         x, new_past_kv = self.transformer(
             x, *args, context=context, context_list=context_list,

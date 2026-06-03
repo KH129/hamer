@@ -32,5 +32,35 @@ REINTERHAND-SEQ-TRAIN:
     WINDOW_SIZE: 128
     epoch_size: 14700
 
+# ARCTIC — preprocessing in progress (see /home/t-zeyihuang/arctic_prep/).
+# Final shard counts and epoch_size will be filled in once
+# /home/t-zeyihuang/arctic_prep/run_arctic_pack_batched.sh completes for each split.
+# Expected counts (from the pack runbook): ego-val≈4, exo-val≈29, ego-train≈27, exo-train≈209.
+# After upload to /mnt/t-zeyihuang, update URLS ranges + epoch_size (windows = total_windows
+# across all shards; see PACK_STATUS.md per-split "Window count (epoch_size)").
+ARCTIC-EGO-SEQ-TRAIN:
+    TYPE: SeqWebDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_webdataset/arctic-ego-train/{000000..000026}.tar
+    WINDOW_SIZE: 128
+    epoch_size: 0  # TODO fill in once pack finishes
+
+ARCTIC-EGO-SEQ-VAL:
+    TYPE: SeqWebDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_webdataset/arctic-ego-val/{000000..000003}.tar
+    WINDOW_SIZE: 128
+    epoch_size: 0  # TODO fill in once pack finishes
+
+ARCTIC-EXO-SEQ-TRAIN:
+    TYPE: SeqWebDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_webdataset/arctic-exo-train/{000000..000208}.tar
+    WINDOW_SIZE: 128
+    epoch_size: 0  # TODO fill in once pack finishes
+
+ARCTIC-EXO-SEQ-VAL:
+    TYPE: SeqWebDataset
+    URLS: /mnt/t-zeyihuang/data/hamer_training_data/video_webdataset/arctic-exo-val/{000000..000028}.tar
+    WINDOW_SIZE: 128
+    epoch_size: 0  # TODO fill in once pack finishes
+
 FREIHAND-MOCAP:
     DATASET_FILE: /mnt/t-zeyihuang/data/hamer_training_data/freihand_mocap.npz

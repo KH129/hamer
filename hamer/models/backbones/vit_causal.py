@@ -23,12 +23,32 @@ from timm.models.layers import drop_path, to_2tuple, trunc_normal_
 from .vit import DropPath, Mlp, PatchEmbed, HybridEmbed, get_abs_pos
 
 
+def _sinusoidal_temporal_pe(num_frames: int, dim: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+    """Generate sinusoidal positional encoding for temporal positions.
+    
+    Returns: (T, D) tensor of sinusoidal embeddings for frame indices 0..T-1.
+    """
+    positions = torch.arange(num_frames, device=device, dtype=dtype).unsqueeze(1)  # (T, 1)
+    dim_indices = torch.arange(0, dim, 2, device=device, dtype=dtype)  # (D/2,)
+    freq = 1.0 / (10000.0 ** (dim_indices / dim))  # (D/2,)
+    pe = torch.zeros(num_frames, dim, device=device, dtype=dtype)
+    pe[:, 0::2] = torch.sin(positions * freq)
+    pe[:, 1::2] = torch.cos(positions * freq)
+    return pe  # (T, D)
+
+
 def _build_block_causal_mask(
     q_len: int, kv_len: int, patches_per_frame: int, device: torch.device,
+    blockwise: bool = False, chunk_frames: int = 0,
 ) -> torch.Tensor:
     """Build a block-causal attention mask.
 
-    Patches from frame t can attend to all patches from frames <= t.
+    When blockwise=False (default): strictly causal — frame t attends to frames <= t.
+    When blockwise=True: bidirectional within current chunk, causal across chunks.
+      - chunk_frames: number of frames in the current chunk (q_len // patches_per_frame)
+      - Past cached frames are from previous chunks (causal only).
+      - Frames within the current chunk can attend to each other bidirectionally.
+
     Returns a boolean mask of shape (q_len, kv_len) where True = attend.
     """
     q_start = kv_len - q_len
@@ -36,7 +56,20 @@ def _build_block_causal_mask(
     k_pos = torch.arange(kv_len, device=device)
     q_frames = q_pos // patches_per_frame
     k_frames = k_pos // patches_per_frame
-    return q_frames[:, None] >= k_frames[None, :]  # (q_len, kv_len)
+
+    if not blockwise:
+        return q_frames[:, None] >= k_frames[None, :]  # (q_len, kv_len)
+
+    # Block-wise causal: bidirectional within current chunk, causal across chunks.
+    # All queries are from the current chunk. Keys from past chunks are always visible;
+    # keys from the current chunk are always visible (bidirectional within chunk).
+    # past_frames = kv_len // patches_per_frame - chunk_frames
+    past_tokens = kv_len - q_len  # tokens from past chunks (KV cache)
+    is_past_key = k_pos < past_tokens  # past chunk keys: always attend
+    is_current_key = ~is_past_key  # current chunk keys: bidirectional
+    # All queries can see all past keys + all current chunk keys
+    mask = is_past_key[None, :] | is_current_key[None, :]
+    return mask  # (q_len, kv_len) — all True for this case
 
 
 class CausalEncoderAttention(nn.Module):
@@ -72,6 +105,7 @@ class CausalEncoderAttention(nn.Module):
         num_frames: int = 1,
         past_kv: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
         causal_mask: Optional[torch.Tensor] = None,
+        max_cache_frames: int = 128,
     ) -> Tuple[torch.Tensor, Optional[Tuple[torch.Tensor, torch.Tensor]]]:
         BT, N, C = x.shape
         T = num_frames
@@ -92,6 +126,12 @@ class CausalEncoderAttention(nn.Module):
                 past_k, past_v = past_kv
                 k = torch.cat([past_k, k], dim=1)
                 v = torch.cat([past_v, v], dim=1)
+
+            # Truncate KV cache to max_cache_frames * N tokens (match training window)
+            max_cache_tokens = max_cache_frames * N
+            if k.shape[1] > max_cache_tokens:
+                k = k[:, -max_cache_tokens:, :, :].contiguous()
+                v = v[:, -max_cache_tokens:, :, :].contiguous()
 
             new_kv = (k, v)
 
@@ -173,6 +213,7 @@ class ViTCausal(nn.Module):
         drop_path_rate=0., hybrid_backbone=None, norm_layer=None,
         use_checkpoint=False, frozen_stages=-1, ratio=1, last_norm=True,
         patch_padding='pad', freeze_attn=False, freeze_ffn=False,
+        temporal_pe=False,
     ):
         super().__init__()
         norm_layer = norm_layer or partial(nn.LayerNorm, eps=1e-6)
@@ -184,6 +225,7 @@ class ViTCausal(nn.Module):
         self.freeze_attn = freeze_attn
         self.freeze_ffn = freeze_ffn
         self.depth = depth
+        self.temporal_pe = temporal_pe
 
         if hybrid_backbone is not None:
             self.patch_embed = HybridEmbed(
@@ -196,6 +238,10 @@ class ViTCausal(nn.Module):
         self.patches_per_frame = num_patches  # N, used for causal masking
 
         self.pos_embed = nn.Parameter(torch.zeros(1, num_patches + 1, embed_dim))
+
+        # Sinusoidal temporal positional embedding: distinguishes frames in cross-frame attention
+        # Sinusoidal generalizes to arbitrary sequence lengths (important for cross-chunk KV cache)
+        self.temporal_pe = temporal_pe
 
         dpr = [x.item() for x in torch.linspace(0, drop_path_rate, depth)]
 
@@ -284,14 +330,20 @@ class ViTCausal(nn.Module):
         T = num_frames
         temporal = T > 1 or past_kv is not None
 
-        # Build causal mask once for all blocks
+        # Add temporal PE: each frame's tokens get a frame-specific sinusoidal embedding
+        # x shape: (BT, N, C) — add sinusoidal PE[t] to all patches of frame t
+        if temporal and self.temporal_pe:
+            B = BT // T
+            x = x.reshape(B, T, N, -1)  # (B, T, N, C)
+            tpe = _sinusoidal_temporal_pe(T, x.shape[-1], x.device, x.dtype)  # (T, C)
+            x = x + tpe[None, :, None, :]  # (1, T, 1, C) broadcast
+            x = x.reshape(BT, N, -1)  # back to (BT, N, C)
+
+        # Build attention mask once for all blocks
+        # Block-wise causal: bidirectional within current chunk, causal across chunks.
+        # Since KV cache only contains past chunks and the current chunk is the query,
+        # all keys are valid — no mask needed. Pass None for efficiency.
         causal_mask = None
-        if temporal:
-            q_len = T * N
-            cached_len = past_kv[0][0].shape[1] if past_kv is not None and past_kv[0] is not None else 0
-            assert cached_len % N == 0, f"Cached token count {cached_len} not aligned to N={N}"
-            kv_len = cached_len + q_len
-            causal_mask = _build_block_causal_mask(q_len, kv_len, N, x.device)
 
         new_past_kv = []
         for i, blk in enumerate(self.blocks):
@@ -325,6 +377,7 @@ class ViTCausal(nn.Module):
 
 
 def vit_causal(cfg):
+    temporal_pe = cfg.MODEL.MANO_HEAD.get('ENCODER_TEMPORAL_PE', False)
     return ViTCausal(
         img_size=(256, 192),
         patch_size=16,
@@ -336,4 +389,5 @@ def vit_causal(cfg):
         mlp_ratio=4,
         qkv_bias=True,
         drop_path_rate=0.55,
+        temporal_pe=temporal_pe,
     )

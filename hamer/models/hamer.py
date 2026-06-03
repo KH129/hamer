@@ -1,5 +1,9 @@
 import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import numpy as np
 import pytorch_lightning as pl
+from contextlib import nullcontext
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from yacs.config import CfgNode
@@ -30,6 +34,14 @@ def _detach_past_kv(past_kv):
     return detached
 
 
+def _detach_global_beta_state(state):
+    """Detach global-β running mean state across TBPTT chunks."""
+    if state is None:
+        return None
+    sum_, count = state
+    return (sum_.detach(), count)
+
+
 def _detach_encoder_past_kv(encoder_past_kv):
     """Detach encoder KV cache (list of per-layer (k, v) tuples)."""
     if encoder_past_kv is None:
@@ -52,8 +64,11 @@ class HAMER(pl.LightningModule):
         self.cfg = cfg
         # Create backbone feature extractor
         self.backbone = create_backbone(cfg)
-        self.causal_encoder = cfg.MODEL.MANO_HEAD.get('CAUSAL_ENCODER',
-                                  cfg.MODEL.MANO_HEAD.get('CAUSAL_ATTENTION', False))
+        # Match create_backbone's lookup order: top-level MODEL.CAUSAL_ENCODER preferred,
+        # then MANO_HEAD.CAUSAL_ENCODER, fallback to MANO_HEAD.CAUSAL_ATTENTION.
+        self.causal_encoder = cfg.MODEL.get('CAUSAL_ENCODER',
+                                  cfg.MODEL.MANO_HEAD.get('CAUSAL_ENCODER',
+                                      cfg.MODEL.MANO_HEAD.get('CAUSAL_ATTENTION', False)))
         if cfg.MODEL.BACKBONE.get('PRETRAINED_WEIGHTS', None):
             log.info(f'Loading backbone weights from {cfg.MODEL.BACKBONE.PRETRAINED_WEIGHTS}')
             self.backbone.load_state_dict(torch.load(cfg.MODEL.BACKBONE.PRETRAINED_WEIGHTS, map_location='cpu')['state_dict'])
@@ -67,9 +82,86 @@ class HAMER(pl.LightningModule):
             for param in self.backbone.parameters():
                 param.requires_grad = False
 
+        # Optionally freeze MANO head/decoder (only train backbone/encoder)
+        if cfg.MODEL.MANO_HEAD.get('FREEZE', False):
+            log.info("Freezing MANO head (decoder) — only backbone/encoder will be trained")
+            for param in self.mano_head.parameters():
+                param.requires_grad = False
+
+        # Optionally freeze all pretrained weights (only train new temporal layers)
+        if cfg.MODEL.get('FREEZE_PRETRAINED', False):
+            log.info("Freezing all pretrained weights — only training temporal attention layers")
+            # Freeze backbone
+            for param in self.backbone.parameters():
+                param.requires_grad = False
+            # Freeze mano head, then selectively unfreeze CausalSelfAttentionWithCache
+            for param in self.mano_head.parameters():
+                param.requires_grad = False
+            from .components.pose_transformer import CausalSelfAttentionWithCache
+            unfrozen = 0
+            for module in self.mano_head.modules():
+                if isinstance(module, CausalSelfAttentionWithCache):
+                    for param in module.parameters():
+                        param.requires_grad = True
+                        unfrozen += 1
+            log.info(f"  Unfroze {unfrozen} parameters in CausalSelfAttentionWithCache layers")
+
         # Create discriminator
         if self.cfg.LOSS_WEIGHTS.ADVERSARIAL > 0:
             self.discriminator = Discriminator()
+
+        # Distillation: create a frozen bidirectional teacher head
+        self.distill_weight = cfg.LOSS_WEIGHTS.get('DISTILLATION', 0.0)
+        if self.distill_weight > 0:
+            teacher_ckpt_path = cfg.MODEL.get('DISTILL_TEACHER_CKPT', None)
+            assert teacher_ckpt_path is not None, "DISTILL_TEACHER_CKPT required when DISTILLATION > 0"
+            log.info(f"Setting up distillation teacher from {teacher_ckpt_path}")
+            # Build a bidirectional teacher head (same architecture, no causal)
+            teacher_args = dict(
+                num_tokens=1,
+                token_dim=(self.mano_head.npose + 10 + 3) if self.mano_head.input_is_mean_shape else 1,
+                dim=1024,
+            )
+            teacher_args = (teacher_args | dict(cfg.MODEL.MANO_HEAD.TRANSFORMER_DECODER))
+            from .components.pose_transformer import TransformerDecoder
+            from .heads.mano_head import MANOTransformerDecoderHead
+            # Create teacher as a full bidirectional head (reusing the class)
+            self.teacher_head = MANOTransformerDecoderHead.__new__(MANOTransformerDecoderHead)
+            nn.Module.__init__(self.teacher_head)
+            self.teacher_head.cfg = cfg
+            self.teacher_head.causal = False
+            self.teacher_head.joint_rep_type = self.mano_head.joint_rep_type
+            self.teacher_head.joint_rep_dim = self.mano_head.joint_rep_dim
+            self.teacher_head.npose = self.mano_head.npose
+            self.teacher_head.input_is_mean_shape = self.mano_head.input_is_mean_shape
+            self.teacher_head.transformer = TransformerDecoder(**teacher_args)
+            dim = teacher_args['dim']
+            self.teacher_head.decpose = nn.Linear(dim, self.mano_head.npose)
+            self.teacher_head.decshape = nn.Linear(dim, 10)
+            self.teacher_head.deccam = nn.Linear(dim, 3)
+            mean_params = np.load(cfg.MANO.MEAN_PARAMS)
+            init_hand_pose = torch.from_numpy(mean_params['pose'].astype(np.float32)).unsqueeze(0)
+            init_betas = torch.from_numpy(mean_params['shape'].astype('float32')).unsqueeze(0)
+            init_cam = torch.from_numpy(mean_params['cam'].astype(np.float32)).unsqueeze(0)
+            self.teacher_head.register_buffer('init_hand_pose', init_hand_pose)
+            self.teacher_head.register_buffer('init_betas', init_betas)
+            self.teacher_head.register_buffer('init_cam', init_cam)
+            # Load teacher weights from checkpoint
+            ckpt = torch.load(teacher_ckpt_path, map_location='cpu')
+            teacher_sd = {}
+            for k, v in ckpt['state_dict'].items():
+                if k.startswith('mano_head.'):
+                    teacher_sd[k.replace('mano_head.', '')] = v
+            missing, unexpected = self.teacher_head.load_state_dict(teacher_sd, strict=False)
+            if missing:
+                log.info(f'Teacher head missing keys: {missing[:5]}...')
+            if unexpected:
+                log.info(f'Teacher head unexpected keys: {unexpected[:5]}...')
+            # Freeze teacher
+            for param in self.teacher_head.parameters():
+                param.requires_grad = False
+            self.teacher_head.eval()
+            log.info(f"Distillation teacher loaded and frozen (weight={self.distill_weight})")
 
         # Define loss functions
         self.keypoint_3d_loss = Keypoint3DLoss(loss_type='l1')
@@ -86,7 +178,7 @@ class HAMER(pl.LightningModule):
         # Load full HaMeR pretrained checkpoint (backbone + head + discriminator)
         if cfg.MODEL.get('HAMER_CHECKPOINT', None):
             log.info(f'Loading full HaMeR checkpoint from {cfg.MODEL.HAMER_CHECKPOINT}')
-            ckpt_sd = torch.load(cfg.MODEL.HAMER_CHECKPOINT, map_location='cpu')['state_dict']
+            ckpt_sd = torch.load(cfg.MODEL.HAMER_CHECKPOINT, map_location='cpu', weights_only=False)['state_dict']
             # Remap fused to_qkv → separate to_q/to_k/to_v for causal attention
             if cfg.MODEL.MANO_HEAD.get('CAUSAL_ATTENTION', False):
                 ckpt_sd = self._remap_qkv_weights(ckpt_sd)
@@ -95,6 +187,16 @@ class HAMER(pl.LightningModule):
                 log.info(f'Missing keys ({len(missing)}): {missing[:5]}...')
             if unexpected:
                 log.info(f'Unexpected keys ({len(unexpected)}): {unexpected[:5]}...')
+            # If global-β head is enabled and decshape_global was NOT in the ckpt,
+            # re-initialize it from the freshly-loaded per-frame decshape so
+            # warm-start preserves β init behavior.
+            if cfg.MODEL.MANO_HEAD.get('GLOBAL_BETA_HEAD', False) \
+                    and hasattr(self.mano_head, 'decshape_global') \
+                    and any('decshape_global' in k for k in missing):
+                with torch.no_grad():
+                    self.mano_head.decshape_global.weight.copy_(self.mano_head.decshape.weight)
+                    self.mano_head.decshape_global.bias.copy_(self.mano_head.decshape.bias)
+                log.info('decshape_global re-initialized from loaded decshape weights')
             log.info('Full HaMeR checkpoint loaded')
         # Setup renderer for visualization
         if init_renderer:
@@ -262,13 +364,22 @@ class HAMER(pl.LightningModule):
         chunk_size: int = 16,
         decoder_past_kv=None,
         encoder_past_kv=None,
+        global_beta_state=None,
         train: bool = True,
+        pe_start_pos: int = None,
     ) -> Tuple[Dict, Any, Any]:
         """
         Forward on a temporal chunk [start_pos : start_pos+chunk_size].
         Expects batch['img'] shape (B, T, C, H, W) — NOT flattened.
-        Returns (output_dict, new_decoder_past_kv, new_encoder_past_kv).
+        Returns (output_dict, new_decoder_past_kv, new_encoder_past_kv, new_global_beta_state).
+
+        Args:
+            pe_start_pos: If set, use this as the positional encoding offset
+                          (for streaming where slice position != PE position).
+                          Defaults to start_pos if not provided.
         """
+        if pe_start_pos is None:
+            pe_start_pos = start_pos
         x = batch['img'][:, start_pos:start_pos + chunk_size]  # (B, chunk, C, H, W)
         B, C_size = x.shape[0], x.shape[1]
         x = x.reshape(B * C_size, *x.shape[2:])  # (B*chunk, C, H, W)
@@ -287,12 +398,14 @@ class HAMER(pl.LightningModule):
         pred_mano_params, pred_cam, pred_list = self.mano_head(
             conditioning_feats,
             num_frames=C_size,
-            start_pos=start_pos,
+            start_pos=pe_start_pos,
             past_kv=decoder_past_kv,
             use_cache=True,
             kv_drop_rate=kv_drop_rate,
+            global_beta_state=global_beta_state,
         )
         new_decoder_kv = pred_list.get('past_kv', None)
+        new_global_beta_state = pred_list.get('global_beta_state', None)
         batch_size = B * C_size
 
         # Standard output construction (same as forward_step)
@@ -327,7 +440,7 @@ class HAMER(pl.LightningModule):
             focal_length=focal_length / self.cfg.MODEL.IMAGE_SIZE,
         )
         output['pred_keypoints_2d'] = pred_keypoints_2d.reshape(batch_size, -1, 2)
-        return output, new_decoder_kv, new_encoder_kv
+        return output, new_decoder_kv, new_encoder_kv, new_global_beta_state
 
     def _slice_batch_chunk(self, batch: Dict, start_pos: int, chunk_size: int) -> Dict:
         """
@@ -360,21 +473,51 @@ class HAMER(pl.LightningModule):
         T = batch['img'].shape[1]
         chunk_size = self.cfg.TRAIN.get('CHUNK_SIZE', T)  # default = full window (no chunking)
         num_chunks = (T + chunk_size - 1) // chunk_size
+        accum_steps = self.cfg.TRAIN.get('GRAD_ACCUM_STEPS', 1)
+        bw_scale = 1.0 / float(num_chunks * accum_steps)
         use_adv = self.cfg.LOSS_WEIGHTS.get('ADVERSARIAL', 0) > 0
+        temporal_weight = self.cfg.LOSS_WEIGHTS.get('TEMPORAL_CONSISTENCY', 0.0)
+
+        # Distillation: run teacher on full window to get target outputs
+        teacher_kp3d = None
+        teacher_vertices = None
+        if self.distill_weight > 0:
+            with torch.no_grad():
+                x_full = batch['img']  # (B, T, C, H, W)
+                B_t = x_full.shape[0]
+                x_flat = x_full.reshape(B_t * T, *x_full.shape[2:])
+                # Backbone forward (shared, already frozen)
+                teacher_feats = self.backbone(x_flat[:, :, :, 32:-32])
+                if isinstance(teacher_feats, tuple):
+                    teacher_feats = teacher_feats[0]
+                # Teacher head forward (bidirectional, full window)
+                teacher_pred, teacher_cam, _ = self.teacher_head(
+                    teacher_feats, num_frames=T,
+                )
+                # Get teacher 3D keypoints
+                teacher_pred['global_orient'] = teacher_pred['global_orient'].reshape(B_t * T, -1, 3, 3)
+                teacher_pred['hand_pose'] = teacher_pred['hand_pose'].reshape(B_t * T, -1, 3, 3)
+                teacher_pred['betas'] = teacher_pred['betas'].reshape(B_t * T, -1)
+                teacher_mano_out = self.mano(**{k: v.float() for k, v in teacher_pred.items()}, pose2rot=False)
+                teacher_kp3d = teacher_mano_out.joints.reshape(B_t, T, -1, 3)  # (B, T, J, 3)
+                teacher_vertices = teacher_mano_out.vertices.reshape(B_t, T, -1, 3)  # (B, T, 778, 3)
 
         decoder_past_kv = None
         encoder_past_kv = None
+        global_beta_state = None
         total_loss_detached = torch.tensor(0.0, device=self.device)
         output_last = None
+        prev_last_kp3d = None  # last frame's 3D keypoints from previous chunk
 
         for chunk_idx in range(num_chunks):
             start_idx = chunk_idx * chunk_size
             actual_chunk = min(chunk_size, T - start_idx)
 
             # Forward through backbone + decoder for this chunk
-            output_chunk, decoder_past_kv, encoder_past_kv = self.forward_step_chunk(
+            output_chunk, decoder_past_kv, encoder_past_kv, global_beta_state = self.forward_step_chunk(
                 batch, start_pos=start_idx, chunk_size=actual_chunk,
                 decoder_past_kv=decoder_past_kv, encoder_past_kv=encoder_past_kv,
+                global_beta_state=global_beta_state,
                 train=True,
             )
             output_last = {k: v.detach() if isinstance(v, torch.Tensor) else v
@@ -383,6 +526,49 @@ class HAMER(pl.LightningModule):
             chunk_batch = self._slice_batch_chunk(batch, start_idx, actual_chunk)
             loss_chunk = self.compute_loss(chunk_batch, output_chunk, train=True)
             output_last['losses'] = output_chunk['losses']
+
+            # Distillation loss: MSE between student and teacher 3D keypoints + vertices
+            if self.distill_weight > 0 and teacher_kp3d is not None:
+                B = batch['img'].shape[0]
+                student_kp3d = output_chunk['pred_keypoints_3d'].reshape(B, actual_chunk, -1, 3)
+                teacher_kp3d_chunk = teacher_kp3d[:, start_idx:start_idx + actual_chunk]
+                loss_distill_kp = F.mse_loss(student_kp3d, teacher_kp3d_chunk)
+
+                student_vertices = output_chunk['pred_vertices'].reshape(B, actual_chunk, -1, 3)
+                teacher_verts_chunk = teacher_vertices[:, start_idx:start_idx + actual_chunk]
+                loss_distill_verts = F.mse_loss(student_vertices, teacher_verts_chunk)
+
+                loss_distill = loss_distill_kp + loss_distill_verts
+                loss_chunk = loss_chunk + self.distill_weight * loss_distill
+                output_chunk['losses']['loss_distill'] = loss_distill.detach()
+                output_chunk['losses']['loss_distill_kp'] = loss_distill_kp.detach()
+                output_chunk['losses']['loss_distill_verts'] = loss_distill_verts.detach()
+                output_last['losses'] = output_chunk['losses']
+
+            # Temporal consistency loss: penalize frame-to-frame 3D keypoint velocity
+            if temporal_weight > 0 and actual_chunk > 1:
+                B = batch['img'].shape[0]
+                kp3d = output_chunk['pred_keypoints_3d'].reshape(B, actual_chunk, -1, 3)
+                # Prepend last frame from previous chunk for cross-chunk continuity
+                if prev_last_kp3d is not None:
+                    kp3d_with_prev = torch.cat([prev_last_kp3d, kp3d], dim=1)
+                else:
+                    kp3d_with_prev = kp3d
+                velocity = kp3d_with_prev[:, 1:] - kp3d_with_prev[:, :-1]
+                # Use L2 squared (no sqrt) to avoid NaN gradients at zero
+                loss_temporal = velocity.pow(2).sum(dim=-1).mean()
+                loss_chunk = loss_chunk + temporal_weight * loss_temporal
+                output_chunk['losses']['loss_temporal'] = loss_temporal.detach()
+                output_last['losses'] = output_chunk['losses']
+            elif temporal_weight > 0:
+                output_chunk['losses']['loss_temporal'] = torch.tensor(0.0, device=self.device)
+                output_last['losses'] = output_chunk['losses']
+
+            # Store last frame for next chunk's temporal continuity
+            if temporal_weight > 0:
+                B = batch['img'].shape[0]
+                kp3d_chunk = output_chunk['pred_keypoints_3d'].reshape(B, actual_chunk, -1, 3)
+                prev_last_kp3d = kp3d_chunk[:, -1:].detach()
 
             # Add adversarial generator loss for this chunk
             if use_adv:
@@ -396,13 +582,15 @@ class HAMER(pl.LightningModule):
 
             total_loss_detached = total_loss_detached + loss_chunk.detach()
 
-            # Normalize by num_chunks so gradients are averaged across chunks
-            # (prevents gradient scaling with window_size / chunk_size)
-            self.manual_backward(loss_chunk / num_chunks)
+            # Scale by 1/(num_chunks * accum_steps) so total accumulated grad
+            # matches a single fresh batch of effective size (prevents grad
+            # magnitude scaling with chunks or accumulation).
+            self.manual_backward(loss_chunk * bw_scale)
 
             # Detach caches to cut the graph between chunks
             decoder_past_kv = _detach_past_kv(decoder_past_kv)
             encoder_past_kv = _detach_encoder_past_kv(encoder_past_kv)
+            global_beta_state = _detach_global_beta_state(global_beta_state)
 
         return {
             'total_loss_detached': total_loss_detached,
@@ -599,35 +787,47 @@ class HAMER(pl.LightningModule):
         is_causal = self.cfg.MODEL.MANO_HEAD.get('CAUSAL_ATTENTION', False)
         use_tbptt = is_causal and is_video and self.cfg.TRAIN.get('TBPTT', False)
 
+        # Gradient accumulation: optimizer.zero_grad/step are gated on
+        # accumulation boundaries; intermediate accum steps run inside
+        # model.no_sync() to skip DDP AllReduce (saves NCCL traffic).
+        accum_steps = max(1, int(self.cfg.TRAIN.get('GRAD_ACCUM_STEPS', 1)))
+        is_accum_first = (batch_idx % accum_steps == 0)
+        is_accum_last  = ((batch_idx + 1) % accum_steps == 0)
+        ddp_wrapped = self.trainer.world_size > 1 and hasattr(self.trainer.model, 'no_sync')
+        sync_ctx = self.trainer.model.no_sync() if (ddp_wrapped and not is_accum_last) else nullcontext()
+
         if use_tbptt:
             # TBPTT path: keep batch un-flattened (B, T, ...)
-            optimizer.zero_grad()
+            if is_accum_first:
+                optimizer.zero_grad()
 
-            # Run chunked forward/backward through DDP wrapper if needed
-            if self.trainer.world_size > 1 and hasattr(self.trainer.model, 'module'):
-                result = self.trainer.model(batch, mode='tbptt_train', batch_idx=batch_idx)
-            else:
-                result = self._tbptt_forward(batch, batch_idx)
+            with sync_ctx:
+                # Run chunked forward/backward through DDP wrapper if needed
+                if self.trainer.world_size > 1 and hasattr(self.trainer.model, 'module'):
+                    result = self.trainer.model(batch, mode='tbptt_train', batch_idx=batch_idx)
+                else:
+                    result = self._tbptt_forward(batch, batch_idx)
 
             total_loss = result['total_loss_detached']
             output = result['output_last']
 
-            if self.cfg.TRAIN.get('GRAD_CLIP_VAL', 0) > 0:
-                gn = torch.nn.utils.clip_grad_norm_(self.get_parameters(), self.cfg.TRAIN.GRAD_CLIP_VAL, error_if_nonfinite=False)
-                self.log('train/grad_norm', gn, on_step=True, on_epoch=True, prog_bar=True, logger=True)
-            optimizer.step()
+            if is_accum_last:
+                if self.cfg.TRAIN.get('GRAD_CLIP_VAL', 0) > 0:
+                    gn = torch.nn.utils.clip_grad_norm_(self.get_parameters(), self.cfg.TRAIN.GRAD_CLIP_VAL, error_if_nonfinite=False)
+                    self.log('train/grad_norm', gn, on_step=True, on_epoch=True, prog_bar=True, logger=True)
+                optimizer.step()
 
-            # Discriminator update (uses last chunk's detached predictions)
-            if self.cfg.LOSS_WEIGHTS.ADVERSARIAL > 0 and mocap_batch is not None:
-                pred_mano = output['pred_mano_params']
-                batch_size_disc = pred_mano['hand_pose'].shape[0]
-                hand_pose = pred_mano['hand_pose'].reshape(batch_size_disc, -1)
-                betas = pred_mano['betas'].reshape(batch_size_disc, -1)
-                loss_disc = self.training_step_discriminator(mocap_batch, hand_pose, betas, optimizer_disc)
-                output['losses']['loss_disc'] = loss_disc
+                # Discriminator update (uses last chunk's detached predictions)
+                if self.cfg.LOSS_WEIGHTS.ADVERSARIAL > 0 and mocap_batch is not None:
+                    pred_mano = output['pred_mano_params']
+                    batch_size_disc = pred_mano['hand_pose'].shape[0]
+                    hand_pose = pred_mano['hand_pose'].reshape(batch_size_disc, -1)
+                    betas = pred_mano['betas'].reshape(batch_size_disc, -1)
+                    loss_disc = self.training_step_discriminator(mocap_batch, hand_pose, betas, optimizer_disc)
+                    output['losses']['loss_disc'] = loss_disc
 
-            # Log using last chunk's output
-            if self.global_step > 0 and self.global_step % self.cfg.GENERAL.LOG_STEPS == 0:
+            # Log using last chunk's output (only on actual optimizer-step boundaries)
+            if is_accum_last and self.global_step > 0 and self.global_step % self.cfg.GENERAL.LOG_STEPS == 0:
                 # For TBPTT logging, use last chunk's frames
                 T = batch['img'].shape[1]
                 chunk_size = self.cfg.TRAIN.get('CHUNK_SIZE', T)
@@ -661,18 +861,21 @@ class HAMER(pl.LightningModule):
         if torch.isnan(loss):
             raise ValueError('Loss is NaN')
 
-        optimizer.zero_grad()
-        self.manual_backward(loss)
-        if self.cfg.TRAIN.get('GRAD_CLIP_VAL', 0) > 0:
-            gn = torch.nn.utils.clip_grad_norm_(self.get_parameters(), self.cfg.TRAIN.GRAD_CLIP_VAL, error_if_nonfinite=True)
-            self.log('train/grad_norm', gn, on_step=True, on_epoch=True, prog_bar=True, logger=True)
-        optimizer.step()
-        if self.cfg.LOSS_WEIGHTS.ADVERSARIAL > 0 and mocap_batch is not None:
-            loss_disc = self.training_step_discriminator(mocap_batch, pred_mano_params['hand_pose'].reshape(batch_size, -1), pred_mano_params['betas'].reshape(batch_size, -1), optimizer_disc)
-            output['losses']['loss_gen'] = loss_adv
-            output['losses']['loss_disc'] = loss_disc
+        if is_accum_first:
+            optimizer.zero_grad()
+        with sync_ctx:
+            self.manual_backward(loss / float(accum_steps))
+        if is_accum_last:
+            if self.cfg.TRAIN.get('GRAD_CLIP_VAL', 0) > 0:
+                gn = torch.nn.utils.clip_grad_norm_(self.get_parameters(), self.cfg.TRAIN.GRAD_CLIP_VAL, error_if_nonfinite=True)
+                self.log('train/grad_norm', gn, on_step=True, on_epoch=True, prog_bar=True, logger=True)
+            optimizer.step()
+            if self.cfg.LOSS_WEIGHTS.ADVERSARIAL > 0 and mocap_batch is not None:
+                loss_disc = self.training_step_discriminator(mocap_batch, pred_mano_params['hand_pose'].reshape(batch_size, -1), pred_mano_params['betas'].reshape(batch_size, -1), optimizer_disc)
+                output['losses']['loss_gen'] = loss_adv
+                output['losses']['loss_disc'] = loss_disc
 
-        if self.global_step > 0 and self.global_step % self.cfg.GENERAL.LOG_STEPS == 0:
+        if is_accum_last and self.global_step > 0 and self.global_step % self.cfg.GENERAL.LOG_STEPS == 0:
             self.tensorboard_logging(batch, output, self.global_step, train=True)
 
         self.log('train/loss', output['losses']['loss'], on_step=True, on_epoch=True, prog_bar=True, logger=False)
@@ -696,19 +899,22 @@ class HAMER(pl.LightningModule):
             num_chunks = (T + chunk_size - 1) // chunk_size
             decoder_past_kv = None
             encoder_past_kv = None
+            global_beta_state = None
             output = None
 
             with torch.no_grad():
                 for chunk_idx in range(num_chunks):
                     start_idx = chunk_idx * chunk_size
                     actual_chunk = min(chunk_size, T - start_idx)
-                    output, decoder_past_kv, encoder_past_kv = self.forward_step_chunk(
+                    output, decoder_past_kv, encoder_past_kv, global_beta_state = self.forward_step_chunk(
                         batch, start_pos=start_idx, chunk_size=actual_chunk,
                         decoder_past_kv=decoder_past_kv, encoder_past_kv=encoder_past_kv,
+                        global_beta_state=global_beta_state,
                         train=False,
                     )
                     decoder_past_kv = _detach_past_kv(decoder_past_kv)
                     encoder_past_kv = _detach_encoder_past_kv(encoder_past_kv)
+                    global_beta_state = _detach_global_beta_state(global_beta_state)
 
             # Compute loss on last chunk for logging
             last_start = (num_chunks - 1) * chunk_size
@@ -729,5 +935,20 @@ class HAMER(pl.LightningModule):
             loss = self.compute_loss(batch, output, train=False)
             output['loss'] = loss
             self.tensorboard_logging(batch, output, self.global_step, train=False)
+
+        # Make val loss reachable during training: log to progress bar + stdout
+        # and flush TB writer so disk/blob has fresh val scalars without job exit.
+        try:
+            loss_val = loss.detach()
+            self.log('val/loss', loss_val, on_epoch=True, prog_bar=True,
+                     logger=False, sync_dist=True)
+            log.info(f"[val] step={self.global_step} loss={loss_val.item():.6f}")
+        except Exception as e:
+            log.warning(f"val/loss stdout logging failed: {e}")
+        try:
+            if hasattr(self.logger, 'experiment') and hasattr(self.logger.experiment, 'flush'):
+                self.logger.experiment.flush()
+        except Exception as e:
+            log.warning(f"TB flush failed: {e}")
 
         return output

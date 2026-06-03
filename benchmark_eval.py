@@ -148,9 +148,7 @@ def run_benchmark(ckpt_path, dataset_name='HO3D-SEQ-TRAIN',
         keep_from = keep_from_list[i]
 
         with torch.no_grad():
-            output = run_chunked_inference(model, batch, window_size, chunk_size)
-
-            # GT from MANO params — convert axis-angle to rotmat
+            output, _, _ = run_chunked_inference(model, batch, window_size, chunk_size)
             gt_mano = {k: v.squeeze(0) for k, v in batch['mano_params'].items()}
             # global_orient: (T,3) aa → (T,1,3,3); hand_pose: (T,45) aa → (T,15,3,3)
             aa_dims = {3, 45}  # axis-angle dimensions for 1 and 15 joints

@@ -17,3 +17,8 @@ results/
 *.ckpt
 test_*.py
 hamer_evaluation_data
+ho3d_gt/
+mercury-t-zeyihuang2/
+*.log
+assets/
+*.log

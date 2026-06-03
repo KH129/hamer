@@ -108,7 +108,7 @@ class PreemptionCheckpointSaver(pl.Callback):
 class CheckpointCleaner(pl.Callback):
     """Keep only the last `keep` checkpoints to avoid filling disk."""
 
-    def __init__(self, checkpoint_dir, keep=5, min_size_gb=5.0):
+    def __init__(self, checkpoint_dir, keep=5, min_size_gb=1.0):
         self.checkpoint_dir = checkpoint_dir
         self.keep = keep
         self.min_size_gb = min_size_gb
@@ -143,7 +143,7 @@ class CheckpointCleaner(pl.Callback):
 # Auto-resume logic
 # ---------------------------------------------------------------------------
 
-def find_resume_checkpoint(ckpt_dir: str, min_size_gb: float = 5.0) -> Optional[str]:
+def find_resume_checkpoint(ckpt_dir: str, min_size_gb: float = 1.0) -> Optional[str]:
     """Find the latest valid checkpoint, skipping truncated or previously-failed ones.
 
     Args:

@@ -181,6 +181,9 @@ class Evaluator:
         gt_keypoints_3d = batch['keypoints_3d'][:, :, :-1].unsqueeze(1).repeat(1, num_samples, 1, 1)
         pred_vertices = output['pred_vertices'].detach()
 
+        # Save raw (camera-space) predictions before pelvis alignment for pred output
+        pred_keypoints_3d_raw = pred_keypoints_3d.clone()
+
         # Align predictions and ground truth such that the pelvis location is at the origin
         pred_keypoints_3d -= pred_keypoints_3d[:, :, [self.pelvis_ind]]
         gt_keypoints_3d -= gt_keypoints_3d[:, :, [self.pelvis_ind]]
@@ -236,9 +239,11 @@ class Evaluator:
         if hasattr(self, 'vertices'):
             self.vertices[self.counter:self.counter+batch_size] = pred_vertices.cpu().numpy()
         if hasattr(self, 'keypoints_3d'):
-            if self.dataset == 'HO3D-VAL':
-                pred_keypoints_3d = pred_keypoints_3d[:,:,[0,5,6,7,9,10,11,17,18,19,13,14,15,1,2,3,4,8,12,16,20]]
-            self.keypoints_3d[self.counter:self.counter+batch_size] = pred_keypoints_3d.squeeze().cpu().numpy()
+            # Use raw (camera-space) predictions, not pelvis-aligned
+            raw_kp = pred_keypoints_3d_raw
+            if self.dataset in ('HO3D-VAL', 'HO3D-SEQ-VAL', 'HO3D-SEQ-TRAIN'):
+                raw_kp = raw_kp[:,:,[0,5,6,7,9,10,11,17,18,19,13,14,15,1,2,3,4,8,12,16,20]]
+            self.keypoints_3d[self.counter:self.counter+batch_size] = raw_kp.squeeze().cpu().numpy()
 
         self.counter += batch_size
 
