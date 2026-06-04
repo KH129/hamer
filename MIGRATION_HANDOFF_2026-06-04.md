@@ -17,10 +17,10 @@
   - New files: `test_pose_smooth.py` (10 unit tests, all pass), `eval_shape_consistency.py`,
     `viz_out/plot_perframe_flicker.py`, `exp_h11a_w128_c16_global_beta_tc.yaml`,
     `exp_h11b_w128_c16_global_beta_psmooth.yaml`.
-- **Jobs in flight on amlt (must verify on new sandbox via `amlt status`):**
-  - `exp_h11a_w128_c16_global_beta_tc` — H10 warm-start + TEMPORAL_CONSISTENCY=1e-4. **RUNNING.**
-  - `exp_h11b_w128_c16_global_beta_psmooth` — H10 warm-start + POSE_SMOOTHNESS=100. **QUEUED.**
-  - Both: 30k steps, NC_A100_v4:80G4 on Singularity `msrresrchbasicvc`.
+- **Jobs in flight on amlt:**
+  - `exp_h11a_w128_c16_global_beta_tc` — H10 warm-start + TEMPORAL_CONSISTENCY=1e-4. **PASSED**, 30k done.
+  - `exp_h11b_w128_c16_global_beta_psmooth` — H10 warm-start + POSE_SMOOTHNESS=100. **PASSED**, 30k done.
+  - Both: 30k steps, NC_A100_v4:80G4 on Singularity `msrresrchbasicvc`. Ready to bench.
 - **Analyses completed:**
   - 3-arm bench (chunkold/chunknew/stream) on H8/H9/H10 — all 9 jobs ✅. Sink verdict:
     +0.008 AUC on streaming/cache arms, no effect on shape/pose.
@@ -102,15 +102,14 @@ python viz_out/plot_perframe_flicker.py    # writes viz_out/perframe_flicker_SM1
 
 ## 3. Active amlt jobs to monitor
 
-| Experiment | Job | Status (as of 2026-06-04 02:35 UTC) | Expected ckpt cadence |
+| Experiment | Job | Status (as of 2026-06-04 06:55 UTC) | Checkpoints |
 |---|---|---|---|
-| `exp_h11a_w128_c16_global_beta_tc` | `:prod` | **running** (24 min in) | step 10k at ~3–4 h |
-| `exp_h11b_w128_c16_global_beta_psmooth` | `:prod` | **queued** (21 s ago) | step 10k at ~3–4 h after start |
+| `exp_h11a_w128_c16_global_beta_tc` | `:prod` | **pass** (9h runtime, full 30k done) | step 10k, 20k, 30k on blob |
+| `exp_h11b_w128_c16_global_beta_psmooth` | `:prod` | **pass** (8h runtime, full 30k done) | step 10k, 20k, 30k on blob |
 
-Both use `++GENERAL.CHECKPOINT_STEPS=10000` so the first usable ckpt is at 10k.
-Output dirs on blob:
-- `/mnt/output/exp_h11a_w128_c16_global_beta_tc/checkpoints/`
-- `/mnt/output/exp_h11b_w128_c16_global_beta_psmooth/checkpoints/`
+Both runs completed overnight. Checkpoints at:
+- `/mnt/output/exp_h11a_w128_c16_global_beta_tc/checkpoints/epoch=1-step=30000.ckpt`
+- `/mnt/output/exp_h11b_w128_c16_global_beta_psmooth/checkpoints/epoch=1-step=30000.ckpt`
 
 After each step-10k ckpt lands, the natural follow-ups are:
 1. 3-arm bench (chunkold / chunknew / stream) — template `bench/bench_h8h9h10_3arm_20260602.yaml`,
