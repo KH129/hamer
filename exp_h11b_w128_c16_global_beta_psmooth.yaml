@@ -1,0 +1,58 @@
+description: "H11b: H10 + POSE_SMOOTHNESS=100 (rotmat Frobenius velocity on hand_pose only). Warm-start from H10 step50k to preserve global-β shape-jitter win, then directly penalize θ-flicker (the diagnosed remaining 2x gap between H10 canonical CV 0.111% and posed CV 0.222%). λ picked from baseline pose_smooth loss 6.5e-5 on H10 SM1 -> weighted term ~6.5e-3 ~ 4% of H10 final train loss 0.165.). max_steps=30000 since starting from already-trained ckpt. Same W=128 C=16 TBPTT, frozen ViT, 4G+accum=2."
+
+target:
+  service: Singularity
+  name: msrresrchbasicvc
+  resource_group: gcr-singularity
+  workspace_name: azmlws2igshare
+
+environment:
+  image: amlt-sing/acpt-torch2.7.1-py3.10-cuda12.6-ubuntu22.04
+  setup:
+    - export OPENSSL_FIPS=0
+    - export OPENSSL_CONF=/dev/null
+    - pip install tensorboard gdown
+    - pip install -v -e third-party/ViTPose
+    - pip install git+https://github.com/facebookresearch/detectron2.git --no-build-isolation
+    - pip install git+https://github.com/mattloper/chumpy.git --no-build-isolation
+    - pip install -e .[all]
+    - pip install pyrootutils
+    - pip install webdataset
+    - pip install hydra-core hydra-submitit-launcher hydra-colorlog rich
+    - pip install gdown scikit-image pyrender smplx==0.1.28 timm==1.0.22 einops xtcocotools pandas
+    - pip uninstall --yes opencv-python
+    - pip install opencv-python-headless
+    - pip install numpy==1.26.1
+    - sudo apt-get -y install freeglut3-dev
+    - sudo apt-get -y install libglfw3-dev libgles2-mesa-dev
+    - pip install open_clip_torch tensorboard
+
+storage:
+  output:
+    storage_account_name: igshare
+    container_name: t-zeyihuang
+    mount_dir: /mnt/output
+  external:
+    storage_account_name: igshare
+    container_name: t-zeyihuang
+    mount_dir: /mnt/t-zeyihuang
+
+code:
+  local_dir: /datadisk/t-zeyihuang/hamer_clean
+
+jobs:
+- name: prod
+  sku: NC_A100_v4:80G4
+  process_count_per_node: 1
+  sla_tier: Basic
+  identity: managed
+  command:
+  - export OPENSSL_FIPS=0 && export OPENSSL_CONF=/dev/null && export HAMER_NUM_WORKERS=2 && TORCH_NCCL_BLOCKING_WAIT=0 NCCL_DEBUG=WARN torchrun --nproc_per_node=4 --standalone train_video.py exp_name=exp_h11b_w128_c16_global_beta_psmooth data=video_wds_ho3d experiment=hamer_vit_transformer_video trainer=gpu trainer.devices=4 launcher=local +MODEL.BACKBONE.GRADIENT_CHECKPOINT=true trainer.precision=bf16-mixed trainer.limit_val_batches=10 ++GENERAL.CHECKPOINT_STEPS=10000 ++GENERAL.LOG_STEPS=50 ++GENERAL.VAL_STEPS=1000 +GENERAL.NCCL_TIMEOUT=1800 +GENERAL.DDP_FIND_UNUSED=true ++LOSS_WEIGHTS.ADVERSARIAL=0.0005 ++LOSS_WEIGHTS.POSE_SMOOTHNESS=100.0 ++TRAIN.GRAD_CLIP_VAL=1.0 ++trainer.max_steps=30000 ++TRAIN.GRAD_ACCUM_STEPS=2 ++MODEL.MANO_HEAD.CAUSAL_ATTENTION=true ++MODEL.MANO_HEAD.PER_FRAME_CROSS_ATTN=true ++MODEL.MANO_HEAD.GLOBAL_BETA_HEAD=true +MODEL.CAUSAL_ENCODER=false +MODEL.BACKBONE.FREEZE=true +TRAIN.TBPTT=true +TRAIN.CHUNK_SIZE=16 ++TRAIN.WINDOW_SIZE=128 ++TRAIN.WINDOW_STRIDE=64 ++DATASET_CONFIG=datasets_video_wds.yaml ++MANO.DATA_DIR=/mnt/t-zeyihuang/data/_DATA/data/ ++paths.output_dir=/mnt/output/exp_h11b_w128_c16_global_beta_psmooth "++MODEL.HAMER_CHECKPOINT='/mnt/output/exp_h10_w128_c16_global_beta/checkpoints/epoch=2-step=50000.ckpt'"
+  submit_args:
+    env:
+      {
+        MKL_THREADING_LAYER: GNU,
+        LD_PRELOAD: /usr/lib/x86_64-linux-gnu/libstdc++.so.6,
+        OPENSSL_FIPS: "0",
+        OPENSSL_CONF: /dev/null
+      }

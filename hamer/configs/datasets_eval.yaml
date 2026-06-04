@@ -66,12 +66,12 @@ NEWDAYS-TEST-OCC:
 
 HO3D-SEQ-TRAIN:
     TYPE: SeqDataset
-    DATASET_FILE: /datadisk/t-zeyihuang/video_data_local/ho3d-train
+    DATASET_FILE: /datadisk/t-zeyihuang/mercury-t-zeyihuang2/data/hamer_training_data/video_data/ho3d-train
     IMG_DIR: ''
     KEYPOINT_LIST: [0]
 
 HO3D-SEQ-VAL:
     TYPE: SeqDataset
-    DATASET_FILE: /datadisk/t-zeyihuang/video_data_local/ho3d-val
+    DATASET_FILE: /datadisk/t-zeyihuang/mercury-t-zeyihuang2/data/hamer_training_data/video_data/ho3d-val
     IMG_DIR: ''
     KEYPOINT_LIST: [0]

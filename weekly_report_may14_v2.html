@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Video HaMeR — Weekly Progress Report (May 14, 2026)</title>
+<style>
+  :root {
+    --bg: #f8f9fa;
+    --card: #ffffff;
+    --accent: #0969da;
+    --accent-light: #ddf4ff;
+    --green: #1a7f37;
+    --green-bg: #dafbe1;
+    --red: #cf222e;
+    --red-bg: #ffebe9;
+    --orange: #bf8700;
+    --orange-bg: #fff8c5;
+    --gray: #656d76;
+    --border: #d0d7de;
+    --text: #1f2328;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    padding: 2rem;
+    max-width: 1100px;
+    margin: 0 auto;
+  }
+  h1 { font-size: 1.8rem; margin-bottom: 0.3rem; }
+  h2 { font-size: 1.3rem; margin: 2rem 0 1rem; border-bottom: 2px solid var(--accent); padding-bottom: 0.3rem; }
+  h3 { font-size: 1.1rem; margin: 1.2rem 0 0.5rem; color: var(--accent); }
+  .subtitle { color: var(--gray); font-size: 0.95rem; margin-bottom: 1.5rem; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1.2rem 1.5rem;
+    margin-bottom: 1rem;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+  }
+  .highlight-card { border-left: 4px solid var(--green); background: var(--green-bg); }
+  .warning-card { border-left: 4px solid var(--orange); background: var(--orange-bg); }
+  .metric-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 1rem;
+    margin: 1rem 0;
+  }
+  .metric-box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1rem;
+    text-align: center;
+  }
+  .metric-box .value { font-size: 2rem; font-weight: 700; color: var(--accent); }
+  .metric-box .label { font-size: 0.85rem; color: var(--gray); margin-top: 0.2rem; }
+  .metric-box.best .value { color: var(--green); }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+    margin: 0.8rem 0;
+  }
+  th, td {
+    padding: 0.5rem 0.7rem;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+  th { background: var(--bg); font-weight: 600; font-size: 0.85rem; color: var(--gray); text-transform: uppercase; letter-spacing: 0.03em; }
+  tr:hover { background: #f6f8fa; }
+  tr.best { background: var(--green-bg); font-weight: 600; }
+  tr.baseline { background: var(--accent-light); }
+  .badge {
+    display: inline-block;
+    padding: 0.15rem 0.5rem;
+    border-radius: 12px;
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .badge-green { background: var(--green-bg); color: var(--green); }
+  .badge-red { background: var(--red-bg); color: var(--red); }
+  .badge-orange { background: var(--orange-bg); color: var(--orange); }
+  .insight {
+    padding: 0.6rem 1rem;
+    margin: 0.5rem 0;
+    border-radius: 6px;
+    font-size: 0.9rem;
+  }
+  .insight-good { background: var(--green-bg); border-left: 3px solid var(--green); }
+  .insight-warn { background: var(--orange-bg); border-left: 3px solid var(--orange); }
+  .insight-info { background: var(--accent-light); border-left: 3px solid var(--accent); }
+  ul { margin: 0.5rem 0 0.5rem 1.2rem; }
+  li { margin-bottom: 0.3rem; }
+  details {
+    margin: 0.8rem 0;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--card);
+  }
+  details summary {
+    padding: 0.6rem 1rem;
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.9rem;
+    color: var(--gray);
+  }
+  details summary:hover { color: var(--accent); }
+  details[open] summary { border-bottom: 1px solid var(--border); }
+  details .detail-content { padding: 0.8rem 1rem; font-size: 0.88rem; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 700px) { .two-col { grid-template-columns: 1fr; } }
+  .footer { text-align: center; color: var(--gray); font-size: 0.8rem; margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+
+<h1>🖐️ Video HaMeR — Weekly Progress Report</h1>
+<p class="subtitle">Apr 29 – May 14, 2026 &nbsp;|&nbsp; Intern: Zeyi Huang &nbsp;|&nbsp; Project: Temporal Hand Mesh Recovery</p>
+
+<!-- ===== BACKGROUND ===== -->
+<h2>🎯 Background</h2>
+
+<div class="card">
+  <p><strong>What is HaMeR?</strong> <a href="https://geopavlakos.github.io/hamer/">HaMeR</a> is a state-of-the-art model that reconstructs 3D hand meshes from single images. It uses a ViT encoder to extract image features and a transformer decoder to predict hand pose parameters. However, it processes each video frame <em>independently</em> — it has no memory of what it saw in previous frames.</p>
+
+  <p style="margin-top:0.6rem;"><strong>The problem:</strong> When applied to video, per-frame predictions are noisy — the hand mesh jitters between frames because each prediction is made in isolation. Temporal information (what happened in previous frames) should help produce smoother, more accurate predictions.</p>
+
+  <p style="margin-top:0.6rem;"><strong>Our approach — Video HaMeR:</strong> We add <strong>temporal self-attention</strong> to HaMeR, allowing the model to look at past frames when predicting the current frame. The model processes video in a sliding window of 128 frames, split into chunks of 16 frames for efficient training.</p>
+
+  <p style="margin-top:0.6rem;"><strong>Evaluation:</strong> We benchmark on the <strong>HO3D</strong> hand-object interaction dataset via CodaLab. Key metrics: <strong>KP AUC</strong> (keypoint accuracy) and <strong>Mesh AUC</strong> (mesh accuracy). The original per-frame HaMeR scores <strong>0.846 / 0.841</strong> — our target to match or beat.</p>
+</div>
+
+<!-- ===== TLDR ===== -->
+<h2>📌 TL;DR</h2>
+
+<div class="card highlight-card">
+  <strong>🏆 Matched the HaMeR baseline!</strong> After four phases of experimentation, our best configuration — <strong>frozen pretrained weights + temporal consistency loss</strong> — reaches <strong>0.846 KP AUC / 0.842 Mesh AUC</strong>, matching the per-frame HaMeR baseline (0.846 / 0.841). Training is ongoing (65K of 100K steps) and still improving.
+</div>
+
+<div class="metric-grid">
+  <div class="metric-box best">
+    <div class="value">0.846</div>
+    <div class="label">KP AUC (matches baseline)</div>
+  </div>
+  <div class="metric-box best">
+    <div class="value">0.842</div>
+    <div class="label">Mesh AUC (+0.001 vs baseline)</div>
+  </div>
+  <div class="metric-box">
+    <div class="value">0.630</div>
+    <div class="label">F-score @5mm</div>
+  </div>
+  <div class="metric-box">
+    <div class="value">~65K</div>
+    <div class="label">Current training step (of 100K)</div>
+  </div>
+</div>
+
+<!-- ===== EXPERIMENT JOURNEY ===== -->
+<h2>🧪 Experiment Journey</h2>
+
+<p style="margin-bottom:1rem;">We went through four phases of experiments, each building on the lessons of the previous one. The core challenge: how to add temporal reasoning to a strong pretrained model <em>without destroying what it already knows</em>.</p>
+
+<!-- Phase 1 -->
+<h3>Phase 1: Add Temporal Attention Everywhere (Apr 29 – May 8)</h3>
+<div class="card">
+  <p><strong>What we tried:</strong> Add temporal self-attention to both the encoder (32 layers) and decoder (6 layers), so the entire model can look at past frames.</p>
+
+  <p style="margin-top:0.5rem;"><strong>What happened:</strong> All variants scored well below baseline — the best reached only 0.832 (vs 0.846 target). The encoder's 32 extra temporal layers contributed only +0.008 accuracy, while the decoder's 6 layers did most of the temporal work.</p>
+
+  <div class="insight insight-warn">❌ <strong>Gap of 0.014 to baseline.</strong> Adding temporal attention to the encoder was inefficient: 32 layers for +0.008 accuracy. The encoder showed near-uniform attention — no meaningful temporal patterns learned.</div>
+
+  <div class="insight insight-info">💡 <strong>Lesson:</strong> The encoder temporal attention is an inefficient use of capacity. We also discovered that training on 3 datasets (HO3D + InterHand + Re:InterHand) performed <em>worse</em> than HO3D-only — domain mismatch between lab-captured and real-world data hurts when evaluating on a single benchmark.</div>
+
+  <details>
+    <summary>📊 Detailed results</summary>
+    <div class="detail-content">
+      <table>
+        <thead><tr><th>Config</th><th>Dataset</th><th>Best Step</th><th>KP AUC</th><th>Mesh AUC</th></tr></thead>
+        <tbody>
+          <tr><td>Frozen backbone (enc+dec)</td><td>3-dataset</td><td>30K</td><td>0.832</td><td>0.830</td></tr>
+          <tr><td>Trainable backbone</td><td>HO3D</td><td>5K</td><td>0.824</td><td>0.823</td></tr>
+          <tr><td>Trainable backbone</td><td>3-dataset</td><td>12K</td><td>0.823</td><td>0.822</td></tr>
+          <tr><td>LR=1e-6</td><td>3-dataset</td><td>8K</td><td>0.820</td><td>0.819</td></tr>
+        </tbody>
+      </table>
+
+      <p style="margin-top:0.8rem;"><strong>Encoder ablation</strong> (frozen pretrained, HO3D-only, from Phase 4):</p>
+      <table>
+        <thead><tr><th>Config</th><th>KP AUC</th><th>Mesh AUC</th></tr></thead>
+        <tbody>
+          <tr><td>Encoder temporal ON</td><td>0.841</td><td>0.837</td></tr>
+          <tr><td>Encoder temporal OFF</td><td>0.833</td><td>0.830</td></tr>
+          <tr><td><strong>Δ encoder contribution</strong></td><td><strong>+0.008</strong></td><td><strong>+0.007</strong></td></tr>
+        </tbody>
+      </table>
+
+      <p style="margin-top:0.8rem;"><strong>Encoder vs decoder attention patterns</strong> (128-frame window, chunk 7):</p>
+      <table>
+        <thead><tr><th></th><th>Chunk 0</th><th>Chunk 1</th><th>Chunk 2</th><th>Chunk 3</th><th>Chunk 4</th><th>Chunk 5</th><th>Chunk 6</th><th>Chunk 7 (curr)</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Encoder L0</strong></td><td>13.5%</td><td>13.6%</td><td>12.4%</td><td>12.4%</td><td>13.3%</td><td>13.7%</td><td>13.9%</td><td>7.3%</td></tr>
+          <tr><td><strong>Encoder L31</strong></td><td>14.0%</td><td>13.8%</td><td>13.7%</td><td>13.7%</td><td>13.1%</td><td>12.6%</td><td>12.6%</td><td>6.7%</td></tr>
+          <tr><td><strong>Decoder L5</strong></td><td>0.1%</td><td>0.6%</td><td>1.3%</td><td>2.6%</td><td>5.0%</td><td>12.3%</td><td><strong>40.7%</strong></td><td><strong>37.3%</strong></td></tr>
+        </tbody>
+      </table>
+      <p style="font-size:0.8rem; color:#666;">Uniform baseline = 12.5% per chunk. Encoder attention is flat (no temporal preference). Decoder L5 focuses on the last 32 frames (78% of attention).</p>
+    </div>
+  </details>
+</div>
+
+<!-- Phase 2 -->
+<h3>Phase 2: Decoder-Only Temporal (May 8 – May 11)</h3>
+<div class="card">
+  <p><strong>What we tried:</strong> Remove encoder temporal attention entirely, keep temporal modeling only in the 6-layer decoder. This preserves the original pretrained encoder exactly.</p>
+
+  <p style="margin-top:0.5rem;"><strong>What happened:</strong> Accuracy jumped from 0.832 to <strong>0.842</strong> — closing 71% of the gap to baseline with a single change. The decoder fully compensated for the removed encoder temporal attention.</p>
+
+  <div class="insight insight-good">✅ <strong>Gap reduced from 0.014 to 0.004.</strong> Simpler architecture, better results.</div>
+
+  <div class="insight insight-warn">⚠️ <strong>But overfitting limits training.</strong> All models peaked within 1K–4K steps then degraded — the decoder's pretrained weights drift during finetuning (catastrophic forgetting).</div>
+</div>
+
+<!-- Phase 3 -->
+<h3>Phase 3: Temporal Consistency Loss (May 11 – May 12)</h3>
+<div class="card">
+  <p><strong>What we tried:</strong> Add a loss that penalizes sudden jumps in 3D hand keypoint predictions between consecutive frames. This encourages the model to produce temporally smooth outputs.</p>
+
+  <p style="margin-top:0.5rem;"><strong>What happened:</strong> The TC loss acts as a regularizer — it extended the useful training window from ~1K to ~8K steps and achieved a new best of <strong>0.843</strong>. However, overfitting still occurs after 8K steps.</p>
+
+  <div class="insight insight-good">✅ <strong>New best: 0.843.</strong> TC loss slows overfitting and improves accuracy.</div>
+
+  <div class="insight insight-info">💡 <strong>Lesson:</strong> TC loss helps, but cannot solve overfitting alone — the non-temporal pretrained weights still drift. We need a way to prevent catastrophic forgetting.</div>
+
+  <details>
+    <summary>📊 Overfitting details</summary>
+    <div class="detail-content">
+      <table>
+        <thead><tr><th>Step</th><th>Train Loss</th><th>Val Loss</th><th>Gap</th><th></th></tr></thead>
+        <tbody>
+          <tr><td>1K</td><td>0.486</td><td>0.494</td><td>0.008</td><td>← healthy</td></tr>
+          <tr class="best"><td>2K</td><td>0.442</td><td>0.445</td><td>0.003</td><td>← best fit</td></tr>
+          <tr><td>4K</td><td>0.362</td><td>0.457</td><td>0.094</td><td>← gap opens</td></tr>
+          <tr><td>6K</td><td>0.350</td><td>0.495</td><td>0.145</td><td>← growing</td></tr>
+          <tr><td>10K</td><td>0.339</td><td>0.739</td><td style="color:#cf222e; font-weight:bold;">0.400</td><td>← severe</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </details>
+</div>
+
+<!-- Phase 4 -->
+<h3>Phase 4: Freeze Pretrained Weights (May 12)</h3>
+<div class="card">
+  <p><strong>What we tried:</strong> Freeze all pretrained weights and only train the new temporal attention layers (~2M out of ~300M parameters). This prevents catastrophic forgetting entirely.</p>
+
+  <p style="margin-top:0.5rem;"><strong>What happened:</strong> Overfitting is completely eliminated — the model never degrades. But without TC loss, performance plateaus at 0.841 (just short of baseline).</p>
+
+  <div class="insight insight-good">✅ <strong>No more overfitting.</strong> Stable training all the way to 10K+ steps.</div>
+
+  <div class="insight insight-warn">⚠️ <strong>Plateaus at 0.841</strong> without TC loss — freezing limits the model's capacity to improve further on its own.</div>
+</div>
+
+<!-- Phase 4b -->
+<h3>Phase 4b: Frozen + TC Loss — The Winning Combination (May 12 – present) ⭐</h3>
+<div class="card highlight-card">
+  <p><strong>What we tried:</strong> Combine both breakthroughs — freeze pretrained weights (prevents forgetting) + TC loss (prevents plateau). Only the temporal attention layers are trainable.</p>
+
+  <p style="margin-top:0.5rem;"><strong>What happened:</strong> This combination <strong>matches the HaMeR baseline</strong> (0.846/0.842) with no overfitting and continued improvement over 30K+ steps. Training is ongoing to 100K.</p>
+
+  <div class="insight insight-good">✅ <strong>Matches baseline with no overfitting and still improving!</strong></div>
+</div>
+
+<!-- ===== RESULTS SUMMARY ===== -->
+<h2>📊 Results Summary</h2>
+
+<table>
+  <thead>
+    <tr><th>Phase</th><th>What Changed</th><th>KP AUC</th><th>Mesh AUC</th><th>Gap</th><th>Key Issue</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>1. Enc+Dec</td><td>Temporal everywhere</td><td>0.832</td><td>0.830</td><td>0.014</td><td>Encoder adds little</td></tr>
+    <tr><td>2. Dec-Only</td><td>Remove encoder temporal</td><td>0.842</td><td>0.836</td><td>0.004</td><td>Overfits by 2K</td></tr>
+    <tr><td>3. + TC Loss</td><td>Add smoothness loss</td><td>0.843</td><td>0.839</td><td>0.003</td><td>Overfits by 10K</td></tr>
+    <tr><td>4. + Freeze</td><td>Freeze pretrained</td><td>0.841</td><td>0.837</td><td>0.005</td><td>Plateaus</td></tr>
+    <tr class="best"><td>4b. Freeze+TC ⭐</td><td>Freeze + TC loss</td><td>0.846</td><td>0.842</td><td>≈0</td><td>TC loss plateaus</td></tr>
+    <tr class="baseline"><td colspan="2">HaMeR baseline (per-frame)</td><td>0.846</td><td>0.841</td><td>—</td><td>—</td></tr>
+  </tbody>
+</table>
+
+<!-- ===== CURRENT TRAINING ===== -->
+<h2>🔬 Current Training Status</h2>
+
+<div class="card">
+  <p>The frozen+TC model is being trained from 30K to 100K steps. Key observations so far:</p>
+  <ul>
+    <li><strong>No overfitting</strong> — train-val gap remains healthy through 65K steps</li>
+    <li><strong>Accuracy still improving</strong> — CodaLab results showed steady gains from 5K to 30K</li>
+    <li><strong>Val loss oscillating</strong> after 50K — may benefit from learning rate adjustment</li>
+    <li><strong>TC loss plateaued</strong> — smoothness improvements have stalled (more below)</li>
+  </ul>
+</div>
+
+<details>
+  <summary>📊 CodaLab training curve (0→30K)</summary>
+  <div class="detail-content">
+    <table>
+      <thead><tr><th>Step</th><th>KP AUC</th><th>Mesh AUC</th><th>F@5mm</th><th>F@15mm</th></tr></thead>
+      <tbody>
+        <tr><td>5K</td><td>0.8432</td><td>0.8390</td><td>0.6211</td><td>0.9797</td></tr>
+        <tr><td>10K</td><td>0.8445</td><td>0.8401</td><td>0.6282</td><td>0.9799</td></tr>
+        <tr><td>20K</td><td>0.8437</td><td>0.8403</td><td>0.6277</td><td>0.9797</td></tr>
+        <tr><td>25K</td><td>0.8444</td><td>0.8403</td><td>0.6291</td><td>0.9796</td></tr>
+        <tr class="best"><td>30K ⭐</td><td>0.8460</td><td>0.8417</td><td>0.6292</td><td>0.9806</td></tr>
+      </tbody>
+    </table>
+  </div>
+</details>
+
+<details>
+  <summary>📊 Loss trends (0→63K)</summary>
+  <div class="detail-content">
+    <table>
+      <thead><tr><th>Step</th><th>Train Loss</th><th>Val Loss</th><th>TC Loss</th></tr></thead>
+      <tbody>
+        <tr><td>500</td><td>0.591</td><td>0.696</td><td>0.001836</td></tr>
+        <tr><td>5K</td><td>0.397</td><td>0.547</td><td>0.001491</td></tr>
+        <tr><td>10K</td><td>0.272</td><td>0.388</td><td>0.005209</td></tr>
+        <tr><td>20K</td><td>0.325</td><td>0.317</td><td>0.001602</td></tr>
+        <tr><td>30K</td><td>0.259</td><td>0.310</td><td>0.003007</td></tr>
+        <tr><td>40K</td><td>0.322</td><td>0.216</td><td>0.001611</td></tr>
+        <tr><td>50K</td><td>0.175</td><td>0.232</td><td>0.001551</td></tr>
+        <tr><td>60K</td><td>0.215</td><td>0.257</td><td>0.001684</td></tr>
+        <tr><td>63K</td><td>—</td><td>0.220</td><td>—</td></tr>
+      </tbody>
+    </table>
+  </div>
+</details>
+
+<!-- ===== ANALYSIS ===== -->
+<h2>🔍 Analysis: Why Has the TC Loss Plateaued?</h2>
+
+<div class="card">
+  <p>The smoothness loss stopped improving early in training. We investigated by visualizing how the decoder's attention layers use temporal context in the best model (75K steps):</p>
+
+  <ul>
+    <li><strong>The final decoder layer (L5) ignores past frames entirely.</strong> It attends almost exclusively to the current frame (~99.9%). This means the model's final predictions are essentially per-frame, limiting how smooth the output can be.</li>
+    <li><strong>Earlier layers (L0–L4) do use past frames.</strong> L0 allocates up to 53% of its attention to past frames. But this temporal information gets discarded by L5 before the final prediction.</li>
+    <li><strong>The TC loss may have caused this.</strong> The easiest way to minimize frame-to-frame prediction differences is to make each prediction independent — which is exactly what L5 learned to do.</li>
+  </ul>
+
+  <div class="insight insight-info">💡 <strong>The model is in a local minimum:</strong> the TC loss encouraged the final layer to become frame-independent (reducing jitter), but this also blocks long-range temporal reasoning. The lower layers learn temporal patterns, but L5 throws them away.</div>
+</div>
+
+<details>
+  <summary>📊 Decoder attention breakdown (per-layer × per-chunk)</summary>
+  <div class="detail-content">
+    <p><strong>chunk_self ratio</strong> = fraction of attention on current chunk vs past chunks (uniform baseline at chunk 7 = 0.125):</p>
+    <table>
+      <thead><tr><th>Layer</th><th>Chunk 0</th><th>Chunk 1</th><th>Chunk 2</th><th>Chunk 3</th><th>Chunk 4</th><th>Chunk 5</th><th>Chunk 6</th><th>Chunk 7</th></tr></thead>
+      <tbody>
+        <tr><td><strong>L0</strong></td><td>1.000</td><td>0.790</td><td>0.711</td><td>0.754</td><td>0.475</td><td>0.499</td><td>0.404</td><td>0.471</td></tr>
+        <tr><td><strong>L1</strong></td><td>1.000</td><td>0.725</td><td>0.729</td><td>0.734</td><td>0.728</td><td>0.712</td><td>0.671</td><td>0.691</td></tr>
+        <tr><td><strong>L2</strong></td><td>1.000</td><td>0.841</td><td>0.775</td><td>0.780</td><td>0.785</td><td>0.770</td><td>0.709</td><td>0.753</td></tr>
+        <tr><td><strong>L3</strong></td><td>1.000</td><td>0.808</td><td>0.794</td><td>0.765</td><td>0.752</td><td>0.802</td><td>0.762</td><td>0.731</td></tr>
+        <tr><td><strong>L4</strong></td><td>1.000</td><td>0.868</td><td>0.844</td><td>0.866</td><td>0.878</td><td>0.873</td><td>0.838</td><td>0.849</td></tr>
+        <tr><td><strong>L5</strong></td><td>1.000</td><td>0.999</td><td>0.999</td><td>0.998</td><td>0.999</td><td>1.000</td><td>1.000</td><td>0.999</td></tr>
+      </tbody>
+    </table>
+    <p style="font-size:0.8rem; color:#666;">L5 chunk_self ≈ 1.0 everywhere = ignores all past frames. L0 at chunk 7 = 0.471 means 53% of attention goes to past frames.</p>
+  </div>
+</details>
+
+<!-- ===== NEXT STEPS ===== -->
+<h2>📋 Next Steps</h2>
+
+<div class="card">
+  <ol>
+    <li><strong>Re-run evaluations with correct settings</strong> — all current CodaLab results used a shorter temporal window than training (see Known Issue below). Need to re-evaluate key checkpoints with the correct 128-frame window.</li>
+    <li><strong>Benchmark extended checkpoints</strong> — evaluate 35K, 40K, 50K, 60K+ to find the true peak and determine if training beyond 30K helps.</li>
+    <li><strong>Break the TC loss plateau:</strong>
+      <ul>
+        <li><strong>Higher TC weight (10×)</strong> — the current weight may be too small to compete with reconstruction losses, allowing L5 to collapse to per-frame processing.</li>
+        <li><strong>Partially unfreeze late layers</strong> — full freezing prevents the encoder from producing temporally-aware features. Unfreezing only the last few layers or layer norms could allow some temporal adaptation without catastrophic forgetting.</li>
+      </ul>
+    </li>
+    <li><strong>Investigate val loss oscillation</strong> — consider lower learning rate or checkpoint averaging.</li>
+  </ol>
+</div>
+
+<!-- ===== ACTIVE JOBS ===== -->
+<h2>🖥️ Active Jobs</h2>
+
+<table>
+  <thead>
+    <tr><th>Experiment</th><th>Status</th><th>Progress</th><th>Notes</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>frozen_tc_ho3d_resume2</td>
+      <td><span class="badge badge-green">Running</span></td>
+      <td>~65K / 100K (65%)</td>
+      <td>30K→100K, loss=0.191, ETA ~10h</td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- ===== KNOWN ISSUE ===== -->
+<h2>⚠️ Known Issue</h2>
+<div class="card">
+  <p><strong>All frozen+TC CodaLab results were evaluated with a shorter temporal window than training</strong> (16 frames instead of 128). The model only received 1/8th of the temporal context it was trained with. All accuracy and smoothness numbers need to be re-run with the correct settings — the reported numbers should be treated as lower bounds. This is the top priority for next week.</p>
+</div>
+
+<!-- ===== ARCHITECTURE ===== -->
+<details>
+  <summary><strong>🏗️ Architecture Summary</strong></summary>
+  <div class="detail-content">
+    <p><code>Input Frames → [Frozen ViT Encoder (32 layers)] → per-frame features → [Decoder + Temporal Attention (6 layers, only temporal layers trainable)] → MANO hand params</code></p>
+    <table>
+      <thead><tr><th>Setting</th><th>Value</th><th>Description</th></tr></thead>
+      <tbody>
+        <tr><td>Decoder temporal attention</td><td>ON</td><td>Each frame can attend to past frames in decoder</td></tr>
+        <tr><td>Encoder temporal attention</td><td>OFF</td><td>Removed in Phase 2 (inefficient)</td></tr>
+        <tr><td>Pretrained weights</td><td>Frozen</td><td>Only ~2M temporal params trainable (of ~300M total)</td></tr>
+        <tr><td>TC loss weight</td><td>0.0001</td><td>Penalizes frame-to-frame prediction jumps</td></tr>
+        <tr><td>Temporal window</td><td>128 frames</td><td>Sliding window over video</td></tr>
+        <tr><td>Chunk size</td><td>16 frames</td><td>Processed sequentially within window</td></tr>
+      </tbody>
+    </table>
+  </div>
+</details>
+
+<div class="footer">
+  Video HaMeR Project · Generated May 14, 2026
+</div>
+
+</body>
+</html>

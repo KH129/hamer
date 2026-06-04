@@ -1,0 +1,42 @@
+{
+  "H7": {
+    "n": 120,
+    "beta_sigma_mean": 0.06000863388180733,
+    "beta_dsigma_mean": 0.02686004340648651,
+    "beta_sigma_max": 0.1255345344543457,
+    "canonical_bone_cv_mean": 0.002173016465666877,
+    "canonical_bone_cv_max": 0.003872253919682041,
+    "posed_bone_cv_mean": 0.003116162322041747,
+    "posed_bone_cv_max": 0.015908900880471432
+  },
+  "H8": {
+    "n": 120,
+    "beta_sigma_mean": 0.06208232790231705,
+    "beta_dsigma_mean": 0.026370618492364883,
+    "beta_sigma_max": 0.1246732845902443,
+    "canonical_bone_cv_mean": 0.002559832633501806,
+    "canonical_bone_cv_max": 0.004813903382828461,
+    "posed_bone_cv_mean": 0.0033217504735411603,
+    "posed_bone_cv_max": 0.01440324258926393
+  },
+  "H10": {
+    "n": 120,
+    "beta_sigma_mean": 0.025154823437333107,
+    "beta_dsigma_mean": 0.004825922194868326,
+    "beta_sigma_max": 0.07860269397497177,
+    "canonical_bone_cv_mean": 0.0011074739357113796,
+    "canonical_bone_cv_max": 0.002003293904995284,
+    "posed_bone_cv_mean": 0.0022238914805599477,
+    "posed_bone_cv_max": 0.015078592655261357
+  },
+  "HaPTIC": {
+    "n": 120,
+    "beta_sigma_mean": 0.11958403885364532,
+    "beta_dsigma_mean": 0.056504469364881516,
+    "beta_sigma_max": 0.19743305444717407,
+    "canonical_bone_cv_mean": 0.009203335827034463,
+    "canonical_bone_cv_max": 0.011493635728113273,
+    "posed_bone_cv_mean": 0.010063945772691615,
+    "posed_bone_cv_max": 0.020756024841370083
+  }
+}

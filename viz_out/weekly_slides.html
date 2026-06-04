@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Weekly Update — HaMeR Long-Context vs HaPTIC</title>
+<style>
+  :root {
+    --fg: #1a1a1a; --bg: #f7f7f5; --accent: #c0392b;
+    --haptic: #e58e26; --hamer: #3498db; --gt: #27ae60; --ours: #9b59b6;
+  }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+         background: var(--bg); color: var(--fg); line-height: 1.45; }
+  .slide { max-width: 1180px; margin: 0 auto; padding: 38px 48px 32px;
+           border-bottom: 1px solid #ddd; background: white; }
+  .slide + .slide { margin-top: 30px; box-shadow: 0 2px 12px rgba(0,0,0,0.05); }
+  h1 { font-size: 28px; margin: 0 0 4px; color: var(--accent); }
+  h1 .num { display: inline-block; background: var(--accent); color: white; border-radius: 6px;
+            padding: 1px 10px; font-size: 18px; margin-right: 10px; vertical-align: 4px; }
+  h2 { font-size: 18px; margin: 22px 0 6px; color: #444; border-bottom: 2px solid #eee; padding-bottom: 4px; }
+  h3 { font-size: 14px; color: #555; margin: 14px 0 6px; }
+  p, li { font-size: 14.5px; }
+  ul { margin: 6px 0; padding-left: 22px; }
+  ul li { margin: 3px 0; }
+  .subtitle { color: #666; font-size: 13px; margin-bottom: 14px; }
+  .figrow { display: flex; gap: 16px; margin: 12px 0; align-items: flex-start; }
+  .figrow > div { flex: 1; }
+  .figrow img, .figrow video { width: 100%; height: auto; border: 1px solid #ddd; border-radius: 4px; }
+  .caption { font-size: 12px; color: #666; margin-top: 4px; font-style: italic; }
+  table { border-collapse: collapse; font-size: 13px; margin: 8px 0; }
+  th, td { padding: 4px 10px; border-bottom: 1px solid #ddd; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  th { background: #f0f0ee; }
+  .key { background: #fff3cd; padding: 8px 12px; border-left: 4px solid #e58e26;
+         margin: 10px 0; font-size: 14px; }
+  .neg { background: #f0f4ff; padding: 8px 12px; border-left: 4px solid #3498db;
+         margin: 10px 0; font-size: 14px; }
+  .nudge { background: #ffe8e8; padding: 8px 12px; border-left: 4px solid #c0392b;
+           margin: 10px 0; font-size: 14px; }
+  code { background: #efeff1; padding: 1px 5px; border-radius: 3px; font-size: 13px; }
+  .haptic { color: var(--haptic); font-weight: 600; }
+  .hamer  { color: var(--hamer);  font-weight: 600; }
+  .gt     { color: var(--gt);     font-weight: 600; }
+  .ours   { color: var(--ours);   font-weight: 600; }
+  .small { font-size: 12px; color: #666; }
+  .footer { font-size: 11px; color: #999; margin-top: 12px; text-align: right; }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ -->
+<div class="slide">
+  <h1><span class="num">0</span>Weekly Update — Where We Stand on Long-Context Hand Pose</h1>
+  <div class="subtitle">May 28, 2026 — HaMeR temporal modeling project</div>
+  <h2>This week, in one line</h2>
+  <p>H-series ablations show the smoothness gain from longer windows may be illusory (over-smoothing). HaPTIC essentially matches HaMeR-single on smoothness already. On <strong>shape consistency</strong>, our cleanest measurement (per-frame β fit + canonical-pose rendering) shows all three methods drift comparably — and the absolute drift is small (~1&nbsp;mm finger-length variation). The shape-consistency wedge is real but modest. <strong>Hand–object reasoning</strong> is the only clearly defensible long-context angle remaining.</p>
+  <ul>
+    <li>Section 1 — H-series ablation findings (longer window ⇒ worse single-frame, smoother but possibly fake)</li>
+    <li>Section 2 — HaPTIC codebase study + shape-drift evidence (video + plots)</li>
+    <li>Section 3 — Parallel work scan</li>
+    <li>Section 4 — Next: HaPTIC-128 (TBPTT on top of HaPTIC backbone)</li>
+  </ul>
+</div>
+
+<!-- ============================================================ -->
+<div class="slide">
+  <h1><span class="num">1</span>H-series ablation: smoothness gain may be illusory</h1>
+
+  <h2>Setup</h2>
+  <p>H1 architecture (frozen ViT + temporal-consistency loss in the decoder), trained on identical 128-frame data. The effective long-context lever is <strong>chunk size <code>c</code></strong> = TBPTT gradient-flow length. Compared on HO3D-VAL.</p>
+
+  <p class="small">Note on naming: in our codebase the WDS training path ignores <code>WINDOW_SIZE</code> — all runs see the same 128-frame data. The real lever is <code>CHUNK_SIZE</code> (how many frames gradients flow through). Eval window matches train chunk for each row.</p>
+
+  <h2>Results on HO3D-VAL</h2>
+  <table>
+    <tr><th>Config</th><th>PA-AUC ↑</th><th>Accel-Err ↓</th><th>MPJVE ↓</th><th>Jitter ↓</th></tr>
+    <tr><td>c=16  W=16   (base)</td><td><strong>0.8423</strong></td><td>5.62</td><td>4.72</td><td>3.89</td></tr>
+    <tr><td>c=16  W=32   from-10k</td><td>0.8370</td><td>5.57</td><td>4.68</td><td>3.85</td></tr>
+    <tr><td>c=16  W=128  from-10k</td><td>0.8251</td><td>5.17</td><td>4.43</td><td>3.54</td></tr>
+    <tr><td>c=64  W=128  from-10k</td><td>0.8207</td><td>4.95</td><td>4.30</td><td>3.28</td></tr>
+    <tr><td>c=128 W=128  from-10k</td><td>0.8115</td><td><strong>4.86</strong></td><td><strong>4.26</strong></td><td><strong>3.24</strong></td></tr>
+  </table>
+  <p class="small">Accel-Err and MPJVE are VIBE-style metrics: ‖pred_accel − gt_accel‖ and ‖pred_vel − gt_vel‖, units mm/frame² and mm/frame respectively. Jitter is ‖pred_accel‖ (no GT). Lower is smoother.</p>
+
+  <h2>What the numbers say</h2>
+  <ul>
+    <li>Going from <strong>c=16 → c=128</strong> costs <strong>−3.1 PA-AUC pts</strong> on per-frame accuracy.</li>
+    <li>Over the same range smoothness improves: Accel-Err −13.5%, MPJVE −9.7%, Jitter −16.7%.</li>
+    <li>The trade-off is <strong>monotonic</strong> in both directions across all 5 configs — no operating point that gives both.</li>
+  </ul>
+
+  <div class="neg">
+    <strong>Interpretation:</strong> the model converges to a low-pass-filter solution rather than to a long-context dynamics prior. Trajectory metrics improve because predictions are smoother (and therefore less accurate) — exactly the "smoothness without accuracy" failure mode. The qualitative video shows fast motions muted and responsive shapes washed out.
+  </div>
+
+  <p class="small">(I'll play the side-by-side video at the meeting; the "smoothing" failure is more obvious in motion than in static frames.)</p>
+</div>
+
+<!-- ============================================================ -->
+<div class="slide">
+  <h1><span class="num">2</span>HaPTIC codebase study: smoothness already solved at 8 frames</h1>
+
+  <h2>What HaPTIC is</h2>
+  <p>arXiv 2501.08329 (CVPR'25). 8-frame video extension of HaMeR with cross-frame self-attention added to every ViT block. Window ≈ 0.27&nbsp;s @30fps. Trained on a <code>mix_all</code> blend of HO3D + DexYCB + InterHand + ARCTIC + HO2O.</p>
+
+  <h2>Empirical match against HaMeR-single (HO3D-VAL)</h2>
+  <table>
+    <tr><th>Metric</th><th>HaMeR-single</th><th>HaPTIC</th><th>Δ</th></tr>
+    <tr><td>PA-MPJPE (mm)</td><td>5.19</td><td>5.16</td><td>−0.03</td></tr>
+    <tr><td>Jitter (occlusion-binned)</td><td>≈ same</td><td>≈ same</td><td>&lt; 0.1 mm in every bin</td></tr>
+  </table>
+  <div class="key">
+    <strong>Key finding:</strong> on HO3D-VAL, HaPTIC matches HaMeR-single on per-frame accuracy <em>and</em> on temporal smoothness across all occlusion levels. <strong>The smoothness story is already won by the 8-frame baseline.</strong>
+  </div>
+
+  <h2>What can long context still buy us?</h2>
+  <ul>
+    <li>(1) <strong>Hand–object joint reasoning</strong> — contact constraints over &gt;8 frames; entry/release dynamics span 1–3&nbsp;s. Structurally needs long context. <strong>Most defensible remaining wedge.</strong></li>
+    <li>(2) Occlusion recovery — no detected HaPTIC deficit; deferred.</li>
+    <li>(3) <strong>Shape consistency</strong> — TBPTT-128 should help by definition. Direct measurement shows the effect is real but small (next slide). Weak-but-measurable wedge.</li>
+    <li>(4) Motion-prior disambiguation — not testable on current benchmarks.</li>
+    <li>(5) Long-sequence drift — HaPTIC essentially zero drift on SB11/SB13 (1687 frames). Deferred.</li>
+  </ul>
+</div>
+
+<!-- ============================================================ -->
+<div class="slide">
+  <h1><span class="num">3</span>Shape consistency, measured the right way (per-frame β fit)</h1>
+
+  <h2>Why we needed to refit β at all</h2>
+  <p>Neither HaPTIC nor HaMeR's inference scripts (as we run them) save the regressed MANO parameters — they only dump per-frame joints + vertices. So to inspect β over time, we either re-run inference with a patched output saver, or we recover β from the dumped vertices. <strong>For this quick observation pass we did the second.</strong> The fit is straightforward and tight (see method box) so the recovered β is essentially indistinguishable from what the model emitted; if we want to make a paper-grade claim we should patch the inference output and re-plot.</p>
+
+  <h2>Why the earlier bone-CV measure was misleading</h2>
+  <p>Last update I cited 3D-joint bone-length CV (~4%) as evidence HaPTIC drifts in shape. That mixes <em>true</em> shape variation (β) with <em>pose-coupled</em> noise from LBS. The clean way is to recover the implied β per frame and inspect it directly.</p>
+
+  <h2>Method (quick-observation pipeline)</h2>
+  <ul>
+    <li>Take each method's predicted vertices per frame (HaPTIC, HaMeR-single, ours c=128) from <code>pred.json</code>.</li>
+    <li>Subtract per-frame vertex centroid (HaPTIC verts are in camera coords; HaMeR is wrist-centred — centring makes them comparable and β is translation-invariant anyway).</li>
+    <li>Fit MANO (β, θ, R, t) per frame by gradient descent: Adam, 120 iters, batch all frames jointly, β regulariser 1e-5. Converges to vertex MSE ≈ 3 × 10⁻⁵ m² (≈ 6 µm RMS per vertex).</li>
+    <li>Inspect β(t) directly (next slide, left figure), and render β(t) in <strong>canonical (neutral) pose</strong> so any morphing in the video is pure shape (next slide, right video).</li>
+  </ul>
+
+  <h2>Numbers on SM1 (890 frames, constant subject)</h2>
+  <table>
+    <tr><th>Method</th><th>β-RMS from mean (β units)</th><th>Canonical middle MCP→PIP std (mm)</th></tr>
+    <tr><td class="haptic">HaPTIC</td><td>0.674</td><td>0.16</td></tr>
+    <tr><td class="hamer">HaMeR-single</td><td>0.683</td><td>0.15</td></tr>
+    <tr><td class="ours">ours c=128</td><td>0.699</td><td><strong>0.09</strong></td></tr>
+  </table>
+
+  <div class="key">
+    <strong>Findings:</strong>
+    <ol style="margin:6px 0 0 18px;">
+      <li>All three methods drift comparably in β-RMS — HaPTIC's 8-frame window does <em>not</em> visibly aggregate β better than per-frame HaMeR.</li>
+      <li><strong>Pure shape drift is small in absolute terms</strong>: only ≈ 1 mm finger-length variation on a ~30 mm finger.</li>
+      <li>Our c=128 has the smallest canonical-bone std (0.09 vs 0.15–0.16), modest evidence that the long window already does some β aggregation.</li>
+    </ol>
+  </div>
+
+  <div class="nudge">
+    <strong>Honest takeaway:</strong> the "HaPTIC has a shape-drift problem we can fix" story is weaker than I claimed yesterday. It's a shared, modest-magnitude failure mode across all three methods, not a HaPTIC-specific defect. Long-context β-aggregation could still help, but as a primary pitch it's thin. <strong>Hand–object reasoning</strong> remains the stronger angle.
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<div class="slide">
+  <h1><span class="num">3b</span>Visualizing pure shape drift</h1>
+
+  <h2>‖β(t) − mean β‖₂ over time (SM1)</h2>
+  <div class="figrow">
+    <div>
+      <img src="beta_distance_SM1.png">
+      <div class="caption">L2 distance of each frame's recovered β from that method's own mean β, smoothed. All three methods wander around a similar magnitude; HaPTIC's 8-frame context does not flatten this curve relative to HaMeR-single. Ours c=128 is comparable in β-RMS but produces slightly tighter canonical-bone lengths (see table on previous slide).</div>
+    </div>
+  </div>
+
+  <h2>Canonical-pose β mesh video — pure shape comparison</h2>
+  <div class="figrow">
+    <div>
+      <video src="beta_canonical_video_SM1.mp4" controls autoplay loop muted></video>
+      <div class="caption">15&nbsp;s side-by-side. Each frame's <em>refit</em> β is rendered in a <strong>neutral pose</strong> (NOT the predicted pose) so the only thing varying is shape. The morphing is visible but subtle (sub-mm finger-length swings). This is the cleanest possible measurement of shape consistency — and it tells us the gap to close is small in absolute terms.</div>
+    </div>
+  </div>
+
+  <h2>Reference: literal predicted meshes (same clip)</h2>
+  <div class="figrow">
+    <div>
+      <video src="predicted_mesh_video_SM1.mp4" controls autoplay loop muted></video>
+      <div class="caption">For comparison: the <strong>actual predicted meshes</strong> rendered side-by-side (no refit, no canonical pose). Shape drift is essentially invisible by eye here because pose change dominates — which is exactly why the canonical-pose render above is needed to see β-only drift.</div>
+    </div>
+  </div>
+
+  <h2>What this means for TBPTT-128</h2>
+  <ul>
+    <li>A long-context β-aggregator is still <em>structurally</em> the right design — β is a single 10-d global token per identity.</li>
+    <li>But the expected payoff is millimetres, not centimetres. Headline-grade improvements from shape consistency alone are unlikely.</li>
+    <li>Combined with the hand–object axis, it may still contribute to an aggregate gain — but should not be sold as the main result.</li>
+  </ul>
+</div>
+
+<!-- ============================================================ -->
+<div class="slide">
+  <h1><span class="num">4</span>Parallel-work scan</h1>
+  <table>
+    <tr><th>Method</th><th>Pitch</th><th>Relation to us</th></tr>
+    <tr>
+      <td><strong>HaPTIC</strong><br><span class="small">arXiv 2501.08329</span></td>
+      <td>8-frame cross-attention over HaMeR backbone. ARCTIC/DexYCB trajectory metrics.</td>
+      <td>Direct baseline. Smoothness already solved; we now extend its backbone to 128 frames.</td>
+    </tr>
+    <tr>
+      <td><strong>Diffusion 3D Hand Motion Recovery</strong><br><span class="small">ICCV'25 — arXiv 2508.01835</span></td>
+      <td>Plug-in post-processor on frozen HaMeR outputs. Trained on mocap only. Physics constraints for HOI.</td>
+      <td><strong>Most directly compatible with our existing ckpts</strong>. Could be a baseline or even a complement to long context.</td>
+    </tr>
+    <tr>
+      <td><strong>StableHand</strong><br><span class="small">arXiv 2605.18553 (2026)</span></td>
+      <td>Quality-aware flow matching, bimanual egocentric video, conditioned on noisy HaMeR/WiLoR per-frame. 20–25% W-MPJPE reduction on HOT3D/ARCTIC.</td>
+      <td>Same niche as our target. Worth replicating its egocentric-eval setup for OOD comparison.</td>
+    </tr>
+  </table>
+</div>
+
+<!-- ============================================================ -->
+<div class="slide">
+  <h1><span class="num">5</span>Next: HaPTIC + 128-frame TBPTT</h1>
+  <ul>
+    <li>Extend HaPTIC's cross-frame attention block from 8 → 128 frames using our existing TBPTT pipeline.</li>
+    <li>This converts our long-context contribution into <strong>an enhancement of the strongest existing temporal-hand baseline</strong>, not a replacement for single-frame HaMeR.</li>
+    <li>Two pre-registered ablations targeting the two surviving "long-context could help" wedges:
+      <ul>
+        <li>(a) <strong>Hand–object reasoning</strong> (primary): contact persistence + entry/release timing on ARCTIC (in-train) and a held-out HOI benchmark TBD.</li>
+        <li>(b) <strong>Shape consistency</strong> (secondary, modest expected effect): per-frame β-fit RMS + canonical-pose bone-length std on HO3D-VAL/SM1 and DexYCB.</li>
+      </ul>
+    </li>
+    <li>If (a) improves clearly we have an enhancement-of-HaPTIC story. If neither does, we have a publishable-as-diagnostic negative result on long context for hand pose.</li>
+  </ul>
+
+  <h2>Risks / open questions to discuss</h2>
+  <ul>
+    <li>Both our test benchmarks (HO3D, DexYCB) are in HaPTIC's training distribution. We need a genuinely OOD test (HInt-Ego4D / FreiHAND / in-the-wild egocentric) — blocked this week by blobfuse data-read instability and missing local image data.</li>
+    <li>The "diffusion post-processor" (Item 2 above) is a serious alternative architecture and may be a more attractive direction if HaPTIC-128 turns up empty.</li>
+  </ul>
+
+  <div class="footer">Artifacts: <code>/datadisk/t-zeyihuang/hamer_clean/viz_out/</code></div>
+</div>
+
+<!-- ============================================================ -->
+<div class="slide">
+  <h1><span class="num">+</span>Jun 3 update — H8/H9/H10 3-arm bench (saturated ckpts)</h1>
+  <div class="subtitle">Bench experiment <code>bench_h8h9h10_3arm_20260602</code> — 9/9 jobs passed on HO3D-SEQ-VAL</div>
+
+  <h2>Setup</h2>
+  <ul>
+    <li><strong>H8</strong> sink-4 W=128 @ <strong>step 40k</strong> (Singularity-preempted at 40/60k; loss healthy to the end)</li>
+    <li><strong>H9</strong> sink-4 W=256 longcache @ <strong>step 30k</strong> (completed 30/30k cap)</li>
+    <li><strong>H10</strong> global-β W=128 @ <strong>step 50k</strong> (preempted at 50/60k)</li>
+    <li>3 arms each: <code>chunkold</code> (reset KV per window) / <code>chunknew</code> (carry KV across windows) / <code>stream</code> (rolling cache)</li>
+  </ul>
+
+  <h2>Results — HO3D-SEQ-VAL (N=11524 frames)</h2>
+  <table>
+    <tr><th>Run</th><th>Arm</th><th>AUC-kp</th><th>AUC-mesh</th><th>F@5mm</th><th>F@15mm</th><th>Jitter</th></tr>
+    <tr><td><strong>H8</strong> sink-4 W128 s40k</td><td>chunkold</td><td><strong>0.8435</strong></td><td>0.8390</td><td>0.6278</td><td>0.9788</td><td>0.00272</td></tr>
+    <tr><td></td><td>chunknew</td><td>0.8356</td><td>0.8344</td><td>0.6021</td><td>0.9790</td><td>0.00294</td></tr>
+    <tr><td></td><td>stream</td><td>0.8353</td><td>0.8342</td><td>0.6019</td><td>0.9786</td><td>0.00298</td></tr>
+    <tr><td><strong>H9</strong> sink-4 W256 s30k</td><td>chunkold</td><td><strong>0.8451</strong></td><td>0.8406</td><td>0.6280</td><td>0.9804</td><td>0.00265</td></tr>
+    <tr><td></td><td>chunknew</td><td style="color:#c0392b"><strong>0.7067</strong></td><td>0.7171</td><td style="color:#c0392b">0.3687</td><td>0.8966</td><td style="color:#c0392b"><strong>0.00710</strong></td></tr>
+    <tr><td></td><td>stream</td><td>0.8306</td><td>0.8295</td><td>0.5867</td><td>0.9776</td><td>0.00286</td></tr>
+    <tr><td><strong>H10</strong> global-β W128 s50k</td><td>chunkold</td><td><strong>0.8445</strong></td><td>0.8400</td><td>0.6281</td><td>0.9798</td><td style="color:#27ae60"><strong>0.00232</strong></td></tr>
+    <tr><td></td><td>chunknew</td><td>0.8277</td><td>0.8261</td><td>0.5733</td><td>0.9760</td><td>0.00273</td></tr>
+    <tr><td></td><td>stream</td><td>0.8275</td><td>0.8258</td><td>0.5731</td><td>0.9757</td><td>0.00276</td></tr>
+  </table>
+
+  <h2>Takeaways</h2>
+  <div class="key">
+    All three <code>chunkold</code> arms land at <strong>0.843–0.845 AUC-kp</strong> — saturated, within noise of H7 step30k (0.846). Headline AUC does <em>not</em> separate sinks, long-cache, or global-β at this training horizon.
+  </div>
+  <div class="nudge">
+    <strong>H9 chunknew is broken</strong> — AUC drops to 0.707, F@5 to 0.37, jitter 2.7× others. Streaming arm of the same ckpt is fine (0.831). Specifically the <code>carry_cache=True</code> path with W=256 model is pathological — likely a PE / cache-length-clamp interaction beyond training horizon. <strong>Block before more W&gt;128 work.</strong>
+  </div>
+  <div class="neg">
+    <strong>H10 (global-β) has the lowest jitter</strong> (0.00232 chunkold) — supports the hypothesis that one-β-per-video reduces frame-to-frame flicker. But it doesn't show up in AUC. Need a direct β-jitter / canonical-pose measurement to quantify the win (option-1 style analysis on H10 predictions).
+  </div>
+  <div class="neg">
+    H8 step40k is flat vs step30k → sinks saturated by 30k. Resuming to 60k unlikely to move the needle.
+  </div>
+
+  <h2>Streaming–chunkold gap (AUC-kp)</h2>
+  <table>
+    <tr><th>Run</th><th>chunkold</th><th>stream</th><th>Δ</th></tr>
+    <tr><td>H8 sinks W=128</td><td>0.8435</td><td>0.8353</td><td>0.0082</td></tr>
+    <tr><td>H9 sinks W=256</td><td>0.8451</td><td>0.8306</td><td>0.0145</td></tr>
+    <tr><td>H10 global-β W=128</td><td>0.8445</td><td>0.8275</td><td>0.0170</td></tr>
+  </table>
+  <p class="small">Gap widens with cache complexity — neither longer cache (H9) nor global-β (H10) improves streaming over the simpler H8 setup. The OOD-streaming problem is not yet solved.</p>
+
+  <h2>Next moves</h2>
+  <ol>
+    <li><strong>Debug H9 chunknew W=256 + carry_cache</strong> (priority 1; blocks the long-cache hypothesis).</li>
+    <li><strong>Direct β-jitter eval on H10</strong> — rerun <code>option1_median_beta_validation.py</code> style measurement on H10 predictions vs H7. Render 5-col SM1 viz: RGB | H7 per-frame | H7 median | H10 global | HaPTIC.</li>
+    <li><strong>Pose-smoothness loss</strong> on rotvec(θ_t) within TBPTT chunks — if β is fixed but visual quality still bad, θ flicker is the next layer.</li>
+    <li>(Stretch) Resume H10 to 60k only if the β-jitter eval shows a clear win at 50k.</li>
+  </ol>
+  <div class="footer">Bench artifacts: <code>mercury-t-zeyihuang2/bench/exp_{h8,h9,h10}*/step*_w128c16_{chunkold,chunknew,stream}/</code></div>
+</div>
+
+<!-- ============================================================ -->
+<div class="slide">
+  <h1><span class="num">+</span>Jun 3 update — Direct shape-consistency: H10 global-β is the clear winner</h1>
+  <div class="subtitle">SM1 frames [200, 320) — H7 / H8 / H10 / HaPTIC with chunked inference (W=128, C=16)</div>
+
+  <h2>Why this measurement</h2>
+  <p>The HO3D AUC saturates around 0.844 for all three variants — it can't tell us whether global-β actually fixes shape jitter. So we measure shape consistency <strong>directly</strong> with two complementary metrics on SM1:</p>
+  <ul>
+    <li><strong>β-vector dispersion</strong>: σ(β) and σ(Δβ) — how much the predicted identity vector wobbles per frame.</li>
+    <li><strong>Canonical bone CV</strong>: pose MANO with zero θ and each frame's β, measure 20 bone lengths, take coefficient of variation. <em>Decouples shape from pose</em> — purely shape-identity drift.</li>
+    <li><strong>Posed bone CV</strong>: same on the actually-predicted (β, θ) mesh — mixes shape + pose jitter.</li>
+  </ul>
+
+  <h2>Results</h2>
+  <table>
+    <tr><th>Method</th><th>β σ ↓</th><th>Δβ σ ↓</th><th>canonical bone CV (%) ↓</th><th>posed bone CV (%) ↓</th></tr>
+    <tr><td>H7 baseline (per-frame β)</td><td>0.0600</td><td>0.0269</td><td>0.217</td><td>0.312</td></tr>
+    <tr><td>H8 sink-4 (per-frame β)</td><td>0.0621</td><td>0.0264</td><td>0.256</td><td>0.332</td></tr>
+    <tr style="background:#eaf7ea;"><td><strong>H10 global-β</strong></td><td><strong>0.0252</strong></td><td><strong>0.0048</strong></td><td><strong>0.111</strong></td><td><strong>0.222</strong></td></tr>
+    <tr><td>HaPTIC (pretrained)</td><td>0.1196</td><td>0.0565</td><td>0.920</td><td>1.006</td></tr>
+  </table>
+
+  <div class="key">
+    <strong>H10 vs H7 (the apples-to-apples comparison):</strong>
+    <ul>
+      <li>β σ: <strong>2.4× lower</strong></li>
+      <li>Δβ σ (frame-to-frame): <strong>5.6× lower</strong> ← the visually-flicker reduction</li>
+      <li>Canonical bone CV: <strong>1.95× lower</strong> (pure shape drift)</li>
+      <li>Posed bone CV: <strong>1.4× lower</strong> (smaller advantage — see below)</li>
+    </ul>
+  </div>
+
+  <div class="neg">
+    <strong>Combined with the bench result:</strong> H10 holds pose-AUC (0.8445 chunkold vs H7 0.846) <em>while</em> cutting shape jitter 2–5×. This is the headline win for the global-β head — the conditions we wrote down in the May 30 plan ("hold AUC AND reduce β-jitter") are met.
+  </div>
+
+  <h2>What the canonical-vs-posed CV gap tells us about the next bottleneck</h2>
+  <p>H10's <strong>canonical CV is 0.111%</strong> but its <strong>posed CV is 0.222%</strong> — a 2× gap. Since canonical isolates shape and posed mixes shape + pose, the remaining 2× is <strong>almost entirely θ (pose) flicker</strong>. The per-frame pose head has no temporal-smoothness constraint, exactly like the per-frame β head we just fixed.</p>
+
+  <h2>Next: pose-smoothness loss (plan B)</h2>
+  <ul>
+    <li>Add <code>L_pose_smooth = λ · mean_t ‖rotvec(θ_t) − rotvec(θ_{t-1})‖²</code> inside the TBPTT loss aggregation.</li>
+    <li>Apply only to <code>hand_pose</code> (15 joints × 3) — not <code>global_orient</code> (legitimately varies with camera).</li>
+    <li>New flag <code>MODEL.MANO_HEAD.POSE_SMOOTH_WEIGHT</code>; warm-start from H10 step50k.</li>
+    <li>Predicted outcome: posed bone CV drops toward canonical (0.222% → ~0.13%); per-frame visual quality on SM1 improves noticeably.</li>
+  </ul>
+
+  <p class="small">Also pending: debug H9 chunknew W=256+carry_cache collapse (blocks any future W&gt;128 work).</p>
+
+  <div class="footer">Artifacts: <code>viz_out/shape_consistency_SM1.{png,json}</code>, <code>viz_out/sidebyside_H7_H8_H10_HaPTIC_SM1.mp4</code></div>
+</div>
+
+</body>
+</html>

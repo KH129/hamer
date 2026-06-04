@@ -48,6 +48,41 @@ def _detach_encoder_past_kv(encoder_past_kv):
         return None
     return _detach_past_kv(encoder_past_kv)
 
+
+def _pose_smoothness_loss(hand_pose_chunk: torch.Tensor,
+                          prev_last_hand_pose: torch.Tensor = None):
+    """Frobenius-distance pose-smoothness loss across consecutive frames.
+
+    Penalizes ``mean((R_t - R_{t-1}) ** 2)`` on the 15 hand-pose joints, optionally
+    bridging across TBPTT chunk boundaries via ``prev_last_hand_pose`` (which the
+    caller is expected to have detached). Excludes ``global_orient`` so legitimate
+    wrist/global motion is unaffected.
+
+    Args:
+        hand_pose_chunk: (B, T_chunk, 15, 3, 3) per-frame hand_pose rotmats.
+        prev_last_hand_pose: optional (B, 1, 15, 3, 3) last frame from the previous
+            chunk. If provided, the loss bridges chunk boundary (so a single chunk
+            of length T gives the same loss as two chunks of length T/2 with
+            bridging — verified by ``test_pose_smooth.py``).
+
+    Returns:
+        (loss_scalar, rms_diagnostic_scalar). Both are zero-tensors when
+        ``hand_pose_chunk`` has length 1 and no bridge state is provided.
+    """
+    if prev_last_hand_pose is not None:
+        seq = torch.cat([prev_last_hand_pose, hand_pose_chunk], dim=1)
+    else:
+        seq = hand_pose_chunk
+    if seq.shape[1] < 2:
+        zero = torch.zeros((), device=hand_pose_chunk.device, dtype=hand_pose_chunk.dtype)
+        return zero, zero
+    dR = seq[:, 1:] - seq[:, :-1]
+    loss = dR.pow(2).mean()
+    # Diagnostic: per-frame RMS Frobenius (matches what plot_perframe_flicker.py reports).
+    rms = dR.pow(2).mean(dim=(2, 3, 4)).sqrt().mean()
+    return loss, rms
+
+
 class HAMER(pl.LightningModule):
 
     def __init__(self, cfg: CfgNode, init_renderer: bool = True):
@@ -477,6 +512,7 @@ class HAMER(pl.LightningModule):
         bw_scale = 1.0 / float(num_chunks * accum_steps)
         use_adv = self.cfg.LOSS_WEIGHTS.get('ADVERSARIAL', 0) > 0
         temporal_weight = self.cfg.LOSS_WEIGHTS.get('TEMPORAL_CONSISTENCY', 0.0)
+        pose_smooth_weight = self.cfg.LOSS_WEIGHTS.get('POSE_SMOOTHNESS', 0.0)
 
         # Distillation: run teacher on full window to get target outputs
         teacher_kp3d = None
@@ -508,6 +544,7 @@ class HAMER(pl.LightningModule):
         total_loss_detached = torch.tensor(0.0, device=self.device)
         output_last = None
         prev_last_kp3d = None  # last frame's 3D keypoints from previous chunk
+        prev_last_hand_pose = None  # (B, 1, 15, 3, 3) last frame's hand_pose rotmat for pose-smooth bridge
 
         for chunk_idx in range(num_chunks):
             start_idx = chunk_idx * chunk_size
@@ -569,6 +606,22 @@ class HAMER(pl.LightningModule):
                 B = batch['img'].shape[0]
                 kp3d_chunk = output_chunk['pred_keypoints_3d'].reshape(B, actual_chunk, -1, 3)
                 prev_last_kp3d = kp3d_chunk[:, -1:].detach()
+
+            # Pose-smoothness loss: penalize hand_pose rotmat Frobenius velocity.
+            # Bridges across chunks via prev_last_hand_pose (detached, like prev_last_kp3d).
+            # Uses rotmat distance (no rotvec discontinuity) on hand_pose only (excludes
+            # global_orient at index 0) so legitimate wrist/global motion is unaffected.
+            if pose_smooth_weight > 0:
+                B = batch['img'].shape[0]
+                hp = output_chunk['pred_mano_params']['hand_pose']  # (B*chunk, 15, 3, 3)
+                hp = hp.reshape(B, actual_chunk, 15, 3, 3)
+                loss_pose_smooth, pose_smooth_rms = _pose_smoothness_loss(hp, prev_last_hand_pose)
+                loss_chunk = loss_chunk + pose_smooth_weight * loss_pose_smooth
+                output_chunk['losses']['loss_pose_smooth'] = loss_pose_smooth.detach()
+                output_chunk['losses']['pose_smooth_rms'] = pose_smooth_rms.detach()
+                output_last['losses'] = output_chunk['losses']
+                # Detach the bridge state so gradient does not flow across chunk boundary
+                prev_last_hand_pose = hp[:, -1:].detach()
 
             # Add adversarial generator loss for this chunk
             if use_adv:
